@@ -146,50 +146,62 @@ function handleNicoRepoPage() {
 let throttleTimeout = null;
 const throttleDelay = 0.2; // ミリ秒単位での遅延時間
 
+let volumeWheelInitialized = false;
+
 // 動画画面上での処理
 function handleVideoPage() {
-    // 対象動画プレイヤーを取得
-    // var videoPlayer = $('[data-name="video-content"]');
+
+    if (volumeWheelInitialized) return;
+
     var videoPlayer = $('video');
 
-    // 動画画面上の操作
-    // ホイールで音量調整
-    $(videoPlayer).on('wheel', function (event) {
+    if (videoPlayer.length === 0) return;
 
-        // デフォルトのスクロールを無効化
+    var volumeSlider = document.querySelector('[role="slider"][aria-label="volume"]');
+
+    if (!volumeSlider) return;
+
+    // video要素の上には別要素(コントロールUI等)が重なっており、
+    // video自体はwheelイベントを受け取れない構造のため、
+    // videoとvolumeSliderの共通の祖先(プレイヤー全体のコンテナ)にリスナーを付ける
+    var playerContainer = videoPlayer[0];
+    while (playerContainer && !playerContainer.contains(volumeSlider)) {
+        playerContainer = playerContainer.parentElement;
+    }
+
+    if (!playerContainer) return;
+
+    volumeWheelInitialized = true;
+
+    $(playerContainer).on('wheel', function (event) {
+
+        // 音量スライダー自体の上のホイールはNicoNico本来の処理に任せる(既に正常動作するため)
+        if (volumeSlider.contains(event.target)) return;
+
         event.preventDefault();
 
-        // スロットリング処理(連続でホイール判定がおこなわれるため)
-        if (throttleTimeout) return;  // 一定時間内に再度イベントが発生したら無視
+        if (throttleTimeout) return;
 
-        // タイムアウト時間設定
         throttleTimeout = setTimeout(() => {
-            throttleTimeout = null;  // タイムアウト後に再び処理を許可
+            throttleTimeout = null;
         }, throttleDelay);
 
-        // ホイールが上に動いたか下に動いたかを判定
-        if (event.originalEvent.deltaY < 0) {
-            // キー入力イベントをシミュレート（上矢印）
-            var upArrowEvent = new KeyboardEvent('keydown', {
-                key: 'ArrowUp',
-                keyCode: 38,
-                code: 'ArrowUp',
-                which: 38,
-                bubbles: true
-            });
-            videoPlayer[0].dispatchEvent(upArrowEvent);  // videoPlayer要素にネイティブのキーイベントを発火
+        // フォーカスしてから送らないとNicoNico側のキー処理が発火しない
+        volumeSlider.focus();
 
-        } else {
-            // キー入力イベントをシミュレート（下矢印）
-            var downArrowEvent = new KeyboardEvent('keydown', {
-                key: 'ArrowDown',
-                keyCode: 40,
-                code: 'ArrowDown',
-                which: 40,
-                bubbles: true
-            });
-            videoPlayer[0].dispatchEvent(downArrowEvent);  // videoPlayer要素にネイティブのキーイベントを発火
-        }
+        var key = event.originalEvent.deltaY < 0 ? 'ArrowUp' : 'ArrowDown';
+        var keyCode = event.originalEvent.deltaY < 0 ? 38 : 40;
+
+        var volumeKeyEvent = new KeyboardEvent('keydown', {
+            key: key,
+            keyCode: keyCode,
+            code: key,
+            which: keyCode,
+            bubbles: true,
+            cancelable: true
+        });
+
+        volumeSlider.dispatchEvent(volumeKeyEvent);
     });
 }
 
@@ -204,20 +216,19 @@ function autoOpenOnDisplay() {
 
     // コメントリストの上に広告があった場合閉じる
     if (commentOnAd) {
-        commentOnAd.click();  // 広告を閉じる
+        commentOnAd.click();  // ボタンを閉じる
     }
 
     // コメントリストを自動で開く処理
-    // コメントリストを取得
     const commentList = $('[aria-label="コメントリスト を開閉する"]');
 
     // コメントリストが展開中のクラスを取得
-    const commentListisOpen = $('.h_100\\%.bg-c_layer.surfaceHighEm.bd-t_m.bd-c_border.highEm.d_flex.flex-d_column');
+    const commentListisOpen = $('[class~="h_100%"][class~="bg-c_layer"][class~="surfaceHighEm"][class~="bd-t_m"][class~="bd-c_border"][class~="highEm"][class~="d_flex"][class~="flex-d_column"]');
 
     // コメントリストが展開済みか判定
-    if (commentListisOpen === null) {
+    if (commentListisOpen.length === 0) {
         // コメントリスト
-        if (commentList) {
+        if (commentList.length > 0) {
             commentList.click();  // コメントリストを展開する
             console.log("autoOpenOnDisplay  動作");
         }

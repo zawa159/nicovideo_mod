@@ -6,6 +6,7 @@
         darkMode: true,
         autoLoadTimeline: true,
         volumeWheel: true,
+        playbackSpeedButtons: true,
         autoOpenComments: true,
         timelinePreloadPx: 2500,
         timelineCooldownMs: 1000,
@@ -127,7 +128,7 @@
                 container !== document.body && container !== document.documentElement;
                 container = container.parentElement) {
                 const slider = sliders.find(element => container.contains(element));
-                if (slider) return { container, slider };
+                if (slider) return { container, slider, video };
             }
         }
         return null;
@@ -145,6 +146,9 @@
     /** 動画プレイヤーのホイール操作・コメントリストの初期表示。 */
     function initWatch(pageKey) {
         let player = null;
+        const speedButtons = CONFIG.playbackSpeedButtons ? initNicovideoPlaybackSpeed(CONFIG, {
+            isVisible, canClick, isCurrentPage: () => getPageKey() === pageKey
+        }) : null;
         let lastVolumeChange = -Infinity;
         let commentsHandled = !CONFIG.autoOpenComments;
         let refreshTimer = null;
@@ -177,8 +181,10 @@
         }
 
         function updatePlayer() {
-            if (!CONFIG.volumeWheel) return;
+            if (!CONFIG.volumeWheel && !speedButtons) return;
             const next = findPlayer();
+            speedButtons?.update(next);
+            if (!CONFIG.volumeWheel) return;
             if (player?.container === next?.container && player?.slider === next?.slider) return;
             player?.container.removeEventListener('wheel', onWheel);
             player = next;
@@ -230,6 +236,7 @@
 
         return () => {
             observer.disconnect();
+            speedButtons?.dispose();
             clearTimeout(refreshTimer);
             clearTimeout(commentTimer);
             clearInterval(fallbackTimer);
@@ -248,7 +255,7 @@
         const cleanup = [];
         const type = getPageType();
         if (type === 'timeline' && CONFIG.autoLoadTimeline) cleanup.push(initTimeline());
-        if (type === 'watch' && (CONFIG.volumeWheel || CONFIG.autoOpenComments)) {
+        if (type === 'watch' && (CONFIG.volumeWheel || CONFIG.autoOpenComments || CONFIG.playbackSpeedButtons)) {
             cleanup.push(initWatch(pageKey));
         }
         disposePage = () => cleanup.forEach(fn => fn());
@@ -262,7 +269,7 @@
         document.documentElement.setAttribute('data-nvm-dark-status', 'error');
         console.error('[Nicovideo_mod] ダークモード初期化失敗:', error);
     }
-    console.info('[Nicovideo_mod] v1.3.2', document.documentElement.getAttribute('data-nvm-dark-status') || 'dark mode off');
+    console.info('[Nicovideo_mod] v1.4.5', document.documentElement.getAttribute('data-nvm-dark-status') || 'dark mode off');
     window.addEventListener('popstate', syncPage);
     // pushState / replaceState による遷移も検知する。サイト側のAPIは上書きしない。
     setInterval(syncPage, CONFIG.navigationCheckMs);

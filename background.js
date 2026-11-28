@@ -13,7 +13,7 @@ function isAllowedSender(sender) {
     } catch { return false; }
 }
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!['nvm-dark-css', 'nvm-dark-frame-check'].includes(message?.type)) return;
+    if (!['nvm-dark-css', 'nvm-dark-frame-check', 'nvm-speed-mask-css'].includes(message?.type)) return;
     if (!isAllowedSender(sender)) {
         sendResponse({ ok: false, error: '対象外のページ' });
         return;
@@ -22,10 +22,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: true });
         return;
     }
+    if (message.type === 'nvm-speed-mask-css' && sender.frameId !== 0) {
+        sendResponse({ ok: false, error: '対象外のフレーム' });
+        return;
+    }
     const target = sender.documentId
         ? { tabId: sender.tab.id, documentIds: [sender.documentId] }
         : { tabId: sender.tab.id, frameIds: [sender.frameId] };
-    chrome.scripting.insertCSS({ target, files: ['darkmode.css'], origin: 'USER' })
+    chrome.scripting.insertCSS({ target, files: [message.type === 'nvm-speed-mask-css' ? 'speed-menu-mask.css' : 'darkmode.css'], origin: 'USER' })
         .then(() => sendResponse({ ok: true }))
         .catch(error => sendResponse({ ok: false, error: error.message }));
     return true;

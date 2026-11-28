@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nicovideo_mod",
-  "version": "1.3.2",
+  "version": "1.4.5",
   "description": "ニコニコ動画の独立ダークモードと操作補助",
   "content_scripts": [
     {
@@ -11,18 +11,23 @@
         "https://*.creator-support.nicovideo.jp/*"
       ],
       "js": [
+        "speed-settings.js",
         "darkmode.js",
+        "playback-speed.js",
         "content.js"
       ],
       "run_at": "document_end",
       "css": [
-        "darkmode.css"
+        "darkmode.css",
+        "playback-speed.css",
+        "speed-menu-mask.css"
       ],
       "all_frames": true
     }
   ],
   "permissions": [
-    "scripting"
+    "scripting",
+    "storage"
   ],
   "host_permissions": [
     "https://www.nicovideo.jp/*",
@@ -31,5 +36,9 @@
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Nicovideo_mod 設定",
+    "default_popup": "popup.html"
   }
 }

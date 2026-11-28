@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nicovideo_mod 設定</title>
+    <link rel="stylesheet" href="popup.css">
+    <script src="speed-settings.js" defer></script>
+    <script src="popup.js" defer></script>
+</head>
+<body>
+    <header><h1>Nicovideo_mod</h1><span>v1.4.5</span></header>
+    <main>
+        <fieldset id="speed-settings" disabled>
+            <legend>倍速ボタンの表示</legend>
+            <p>動画プレイヤーに表示する倍率を選択</p>
+            <div id="rate-options" class="rates"></div>
+            <div class="presets">
+                <button id="general" type="button">一般会員向け</button>
+                <button id="all" type="button">すべて表示</button>
+            </div>
+        </fieldset>
+        <p class="note">表示のみを変更します。利用できる再生速度はニコニコ動画の会員種別などに従います。</p>
+        <p id="status" role="status" aria-live="polite">設定を読み込み中…</p>
+    </main>
+</body>
+</html>

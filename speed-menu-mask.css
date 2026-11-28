@@ -1,0 +1,18 @@
+/* 自動操作中だけ、標準設定のパネルと実際のポップアップ外枠を隠す。
+   USER origin でも適用する。要素のサイズ・表示判定・JS の click() は維持する。 */
+html[data-nvm-speed-auto-menu="settings"] [data-nvpc-scope="watch-floating-panel"][data-nvpc-part="floating"],
+html[data-nvm-speed-auto-menu="settings"] [data-nvpc-scope="watch-floating-panel"][data-nvpc-part="positioner"],
+html[data-nvm-speed-auto-menu="settings"] [data-watch-floating-panel="content"],
+html[data-nvm-speed-auto-menu="settings"] [data-watch-floating-panel="floating"],
+html[data-nvm-speed-auto-menu] [data-nvm-speed-mask-target] {
+    opacity: 0 !important;
+    transition-property: none !important;
+}
+
+/* 自動操作終了後、退場中／閉鎖できなかった実体だけを保護する。 */
+[data-nvm-speed-mask-parked] {
+    opacity: 0 !important;
+    transition-property: none !important;
+    pointer-events: none !important;
+}
+[data-nvm-speed-mask-parked] * { pointer-events: none !important; }

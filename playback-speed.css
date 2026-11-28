@@ -1,0 +1,36 @@
+/* プレイヤー内の左寄せ倍速ボタン。ダークモードの汎用補正対象外。 */
+.nvm-speed-buttons {
+    display: inline-flex !important;
+    flex: 0 0 auto;
+    align-items: center;
+    align-self: center;
+    gap: 3px;
+    margin-inline: 4px;
+    white-space: nowrap;
+    color: #fff;
+    font: 600 12px/1.2 system-ui, sans-serif;
+    pointer-events: auto;
+}
+.nvm-speed-buttons > button {
+    appearance: none;
+    box-sizing: border-box;
+    min-width: 28px;
+    height: 24px;
+    padding: 0 5px;
+    border: 1px solid #737373;
+    border-radius: 4px;
+    background: #292929;
+    color: #f5f5f5;
+    font: inherit;
+    cursor: pointer;
+}
+.nvm-speed-buttons > button:hover { background: #484848; }
+.nvm-speed-buttons > button[aria-pressed="true"] { background: #0074cc; border-color: #79c4ff; color: white; }
+.nvm-speed-buttons > button:focus-visible { outline: 2px solid #8ecaff; outline-offset: 2px; }
+.nvm-speed-buttons > button:disabled { opacity: .6; cursor: wait; }
+.nvm-speed-buttons[data-status="failed"] > button:hover,
+.nvm-speed-buttons[data-status="unavailable"] > button:hover { border-color: #f0a34b; }
+
+/* サイト側のボタン表示指定に関係なく、非表示設定を優先する。 */
+.nvm-speed-buttons > button[hidden] { display: none !important; }
+

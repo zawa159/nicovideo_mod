@@ -1,29 +1,35 @@
 {
   "manifest_version": 3,
   "name": "Nicovideo_mod",
-  "version": "1.0",
-  "description": "ニコニコ動画の拡張機能",
+  "version": "1.3.2",
+  "description": "ニコニコ動画の独立ダークモードと操作補助",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.nicovideo.jp/*",
+        "https://*.live.nicovideo.jp/*",
+        "https://*.creator-support.nicovideo.jp/*"
+      ],
+      "js": [
+        "darkmode.js",
+        "content.js"
+      ],
+      "run_at": "document_end",
+      "css": [
+        "darkmode.css"
+      ],
+      "all_frames": true
+    }
+  ],
   "permissions": [
-    "activeTab",
-    "storage"
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.nicovideo.jp/*",
+    "https://*.live.nicovideo.jp/*",
+    "https://*.creator-support.nicovideo.jp/*"
   ],
   "background": {
     "service_worker": "background.js"
-  },
-  "action": {
-    "default_title": "Nicovideo_mod"
-    // "default_popup": "popup.html",
-    // "default_icon": {
-    //   "16": "icons/icon16.png",
-    //   "48": "icons/icon48.png",
-    //   "128": "icons/icon128.png"
-    // }
-  },
-  "content_scripts": [
-    {
-      "matches": ["https://www.nicovideo.jp/*"],
-      "js": ["jquery-3.7.1.min.js", "content.js"],
-      "run_at": "document_end"
-    }
-  ]
+  }
 }

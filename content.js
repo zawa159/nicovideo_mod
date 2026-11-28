@@ -1,237 +1,270 @@
-var handleNicoRepoPageFlg = false;  // ニコレポ画面の判定フラグ
-var handleVideoPageFlg = false;     // 動画画面の判定フラグ
-var etcPageFlg = false;             // その他画面判定フラグ
+(() => {
+    'use strict';
 
+    // 自作ダークモードと操作補助の設定。
+    const CONFIG = {
+        darkMode: true,
+        autoLoadTimeline: true,
+        volumeWheel: true,
+        autoOpenComments: true,
+        timelinePreloadPx: 2500,
+        timelineCooldownMs: 1000,
+        timelineRetryMs: 5000,
+        volumeThrottleMs: 40,
+        commentDelayMs: 5000,
+        domCheckMs: 150,
+        navigationCheckMs: 500
+    };
 
-/**
- * ダークモード表示にするためのCSS
- */
-function applyDarkMode() {
-
-    const blacModeBackgroundColor = '#252525';  // 背景色（ブラック）
-    const blacModeWhiteColor = '#ffffff';  // 文字色（白）
-    const blacModeBlueColor = '#007fff';  // 文字色（青）
-    const blacModeRedColor = '#ff00ff';  // 文字色（赤）
-
-    /**
-     * フォロー新着
-     */
-    // 背景黒、文字白
-    $('.BaseLayout, .NC-Tab, .UserDetailsHeader, .UserPage-header, .UserDetailsHeader-nickname, .ModalActionButton').css({
-        "background-color": blacModeBackgroundColor,
-        'color': blacModeWhiteColor
-    });
-
-    // 背景青色（選択時）
-    $('.SubMenuLink-link_active').css({
-        'background-color': blacModeBlueColor
-    });
-
-
-    // 背景黒、文字白、枠線
-    $('.TimelineItem-content, .TimelineItem-contentBody, .simplebar-content').css({
-        'background': blacModeBackgroundColor,
-        'color': blacModeWhiteColor,
-        'border': '0.5px solid white'
-    });
-
-    // 背景黒、文字白、枠線(下線)
-    $('.MainMenuContainer-menu').css({
-        'background': blacModeBackgroundColor,
-        'color': blacModeWhiteColor,
-        'border-bottom': '0.5px solid white'
-    });
-
-    // 文字白
-    $('.SubMenuLink-label, .SubMenuHeader-title, .TimelineActorFilterButton-button, .TimelineActorFilterButton-button_selected, .TimelineItem-senderName, .TimelineItem-activityMessage, .TimelineSideContainer-linkButton').css({
-        'color': blacModeWhiteColor
-    });
-
-    // 文字赤
-    $('.TimelineItem-activityCreatedAt').css({
-        'color': blacModeRedColor
-    });
-
-    /**
-     * 履歴
-     */
-    // 文字白
-    $('.NC-VideoMediaObjectOwnerInfo-link, .NC-MediaObject, .NC-MediaObjectTitle').css({
-        'color': blacModeWhiteColor
-    });
-
-}
-
-// HTMLの構造が読み込み完了した時点で発火
-$(document).ready(function () {
-    applyDarkMode();
-
-    var currentURL = window.location.href;
-    // console.log("background.js 動作");
-    // ニコレポ画面の判定
-    if (currentURL.includes("/my")) {
-        // console.log("ニコレポ画面です");
-        // ニコレポ画面用の処理
-        handleNicoRepoPageFlg = true;
-
-        // 動画画面の判定
-    } else if (currentURL.includes("/watch")) {
-        // console.log("動画画面です");
-        // 動画画面用の処理
-        handleVideoPageFlg = true;
-        //広告のロードが遅いため、ずらして発火
-        setTimeout(function () {
-            autoOpenOnDisplay();
-        }, 5000);  // 5秒後に発火
-
-
-    } else {
-        console.log("その他のページです");
-        // その他のページ用の処理
-        etcPageFlg = true;
+    // iframe では操作機能を登録せず、マイページ・ユーザーページ内の
+    // 許可されたニコニコ関連文書だけにダークモードを適用する。
+    if (window !== window.top) {
+        if (!CONFIG.darkMode) return;
+        if (location.ancestorOrigins[location.ancestorOrigins.length - 1] !== 'https://www.nicovideo.jp') return;
+        chrome.runtime.sendMessage({ type: 'nvm-dark-frame-check' }).then(result => {
+            if (result?.ok) initNicovideoDarkMode();
+        }).catch(error => console.warn('[Nicovideo_mod] frame:', error.message));
+        return;
     }
-});
+    // 生放送サイトやクリエイターサポートを直接開いた場合は対象外。
+    if (location.origin !== 'https://www.nicovideo.jp') return;
 
-/**
- * 現在の画面でマウスカーソルを動かした際に各画面処理を動作
- */
-$(document).on('mouseover', function (e) {
+    const SELECTOR = {
+        timelineMore: '.Timeline-more',
+        volumeSlider: '[role="slider"][aria-label="volume"]',
+        commentToggle: '[aria-label="コメントリスト を開閉する"]',
+        // aria-expanded がない場合のみ、旧実装の展開状態判定を使用する。
+        commentPanel: '[class~="h_100%"][class~="bg-c_layer"][class~="surfaceHighEm"]' +
+            '[class~="bd-t_m"][class~="bd-c_border"][class~="highEm"]' +
+            '[class~="d_flex"][class~="flex-d_column"]'
+    };
 
-    // ニコレポ画面の判定
-    if (handleNicoRepoPageFlg === true) {
+    let currentPageKey = null;
+    let disposePage = () => {};
 
-        // console.log("ニコレポ画面用です");
-        // ニコレポ画面用の処理
-        handleNicoRepoPage();
-        applyDarkMode();
-
-        // 動画画面の判定
-    } else if (handleVideoPageFlg === true) {
-        // console.log("動画画面です");
-        // 動画画面用の処理
-        handleVideoPage();
-
-    } else if (etcPageFlg === true) {
-        // console.log("その他のページです");
-        // その他のページ用の処理
-    } else {
-        console.log("判定無し");
+    // 非表示・無効化されたボタンは自動操作しない。
+    function isVisible(element) {
+        if (!element || !element.isConnected || !element.getClientRects().length) return false;
+        const style = getComputedStyle(element);
+        return style.visibility !== 'hidden' && style.visibility !== 'collapse';
     }
-});
 
-/**
- * ニコレポ画面用の処理
- */
-function handleNicoRepoPage() {
-    // ニコレポ画面用のコード
-    $(window).on('scroll', function () {
-        // ページのスクロール位置
-        var scrollPosition = $(window).scrollTop() + $(window).height();
+    function canClick(element) {
+        return isVisible(element) && !element.matches(':disabled, [aria-disabled="true"]') &&
+            !element.closest('[inert], [aria-hidden="true"], [aria-busy="true"]');
+    }
 
-        // ドキュメントの高さ
-        var documentHeight = $(document).height() - 2500;  //ロード時間を加味して、下部到達前に動作させる
+    function getPageType() {
+        const path = location.pathname;
+        if (/^\/my(?:\/|$)/.test(path)) return 'timeline';
+        if (/^\/watch(?:\/|$)/.test(path)) return 'watch';
+        return 'other';
+    }
 
-        // ページの一番下に到達したかを判定
-        if (scrollPosition > documentHeight) {
-            // console.log('画面下部に到達しました！');
-            $('.Timeline-more').click(); // ボタンのクラスをクリック
+    // 検索パラメータやハッシュだけの変化で再初期化しない。
+    function getPageKey() {
+        return getPageType() + ':' + location.pathname;
+    }
+
+    /** ニコレポ：スクロール時に「さらに表示」を先読みする。 */
+    function initTimeline() {
+        let lastClick = -Infinity;
+        let lastButton = null;
+        let lastHeight = 0;
+        let frame = null;
+
+        function check() {
+            frame = null;
+            if (getPageType() !== 'timeline') return;
+            const root = document.scrollingElement || document.documentElement;
+            const remaining = root.scrollHeight - root.scrollTop - root.clientHeight;
+            if (remaining > CONFIG.timelinePreloadPx) return;
+
+            const wrapper = Array.from(document.querySelectorAll(SELECTOR.timelineMore))
+                .find(isVisible);
+            if (!wrapper) return;
+            const button = wrapper.matches('button, a, [role="button"]') ? wrapper :
+                (wrapper.querySelector('button, a, [role="button"]') || wrapper);
+            if (!canClick(button)) return;
+
+            const now = performance.now();
+            if (now - lastClick < CONFIG.timelineCooldownMs) return;
+            // 同じボタン・高さのままならロード中とみなし、連打しない。
+            // 失敗時には次のスクロールで再試行できるようにする。
+            if (button === lastButton && root.scrollHeight === lastHeight &&
+                now - lastClick < CONFIG.timelineRetryMs) return;
+
+            lastClick = now;
+            lastButton = button;
+            lastHeight = root.scrollHeight;
+            button.click();
         }
-    });
-}
 
-/**
- * 動画再生画面の動画画面上で音量調節する処理
- */
-// スロットリングのためのタイムアウト
-let throttleTimeout = null;
-const throttleDelay = 0.2; // ミリ秒単位での遅延時間
-
-let volumeWheelInitialized = false;
-
-// 動画画面上での処理
-function handleVideoPage() {
-
-    if (volumeWheelInitialized) return;
-
-    var videoPlayer = $('video');
-
-    if (videoPlayer.length === 0) return;
-
-    var volumeSlider = document.querySelector('[role="slider"][aria-label="volume"]');
-
-    if (!volumeSlider) return;
-
-    // video要素の上には別要素(コントロールUI等)が重なっており、
-    // video自体はwheelイベントを受け取れない構造のため、
-    // videoとvolumeSliderの共通の祖先(プレイヤー全体のコンテナ)にリスナーを付ける
-    var playerContainer = videoPlayer[0];
-    while (playerContainer && !playerContainer.contains(volumeSlider)) {
-        playerContainer = playerContainer.parentElement;
-    }
-
-    if (!playerContainer) return;
-
-    volumeWheelInitialized = true;
-
-    $(playerContainer).on('wheel', function (event) {
-
-        // 音量スライダー自体の上のホイールはNicoNico本来の処理に任せる(既に正常動作するため)
-        if (volumeSlider.contains(event.target)) return;
-
-        event.preventDefault();
-
-        if (throttleTimeout) return;
-
-        throttleTimeout = setTimeout(() => {
-            throttleTimeout = null;
-        }, throttleDelay);
-
-        // フォーカスしてから送らないとNicoNico側のキー処理が発火しない
-        volumeSlider.focus();
-
-        var key = event.originalEvent.deltaY < 0 ? 'ArrowUp' : 'ArrowDown';
-        var keyCode = event.originalEvent.deltaY < 0 ? 38 : 40;
-
-        var volumeKeyEvent = new KeyboardEvent('keydown', {
-            key: key,
-            keyCode: keyCode,
-            code: key,
-            which: keyCode,
-            bubbles: true,
-            cancelable: true
-        });
-
-        volumeSlider.dispatchEvent(volumeKeyEvent);
-    });
-}
-
-/**
- * 画面表示時に自動で開く処理
- */
-function autoOpenOnDisplay() {
-
-    // コメントリスト上の広告を閉じる処理
-    // コメントリスト上の広告を取得
-    const commentOnAd = $('[aria-label="Close"]');
-
-    // コメントリストの上に広告があった場合閉じる
-    if (commentOnAd) {
-        commentOnAd.click();  // ボタンを閉じる
-    }
-
-    // コメントリストを自動で開く処理
-    const commentList = $('[aria-label="コメントリスト を開閉する"]');
-
-    // コメントリストが展開中のクラスを取得
-    const commentListisOpen = $('[class~="h_100%"][class~="bg-c_layer"][class~="surfaceHighEm"][class~="bd-t_m"][class~="bd-c_border"][class~="highEm"][class~="d_flex"][class~="flex-d_column"]');
-
-    // コメントリストが展開済みか判定
-    if (commentListisOpen.length === 0) {
-        // コメントリスト
-        if (commentList.length > 0) {
-            commentList.click();  // コメントリストを展開する
-            console.log("autoOpenOnDisplay  動作");
+        function onScroll() {
+            if (frame === null) frame = requestAnimationFrame(check);
         }
+
+        // 画面につき一度だけ登録し、離脱時に解除する。
+        window.addEventListener('scroll', onScroll, { passive: true });
+        return () => {
+            window.removeEventListener('scroll', onScroll);
+            if (frame !== null) cancelAnimationFrame(frame);
+        };
     }
 
-}
+    /** video と音量スライダーの最も近い共通祖先を取得する。 */
+    function findPlayer() {
+        const sliders = Array.from(document.querySelectorAll(SELECTOR.volumeSlider));
+        const videos = Array.from(document.querySelectorAll('video')).filter(isVisible);
+        // 複数の動画が存在する場合は、表示面積の大きい動画を優先する。
+        const area = element => {
+            const rect = element.getBoundingClientRect();
+            return rect.width * rect.height;
+        };
+        videos.sort((a, b) => area(b) - area(a));
+        for (const video of videos) {
+            for (let container = video.parentElement; container &&
+                container !== document.body && container !== document.documentElement;
+                container = container.parentElement) {
+                const slider = sliders.find(element => container.contains(element));
+                if (slider) return { container, slider };
+            }
+        }
+        return null;
+    }
+
+    // コメント欄など、独自にスクロールする領域の操作は奪わない。
+    function isScrollableArea(target, container) {
+        for (let node = target; node && node !== container; node = node.parentElement) {
+            if (node.scrollHeight > node.clientHeight &&
+                /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)) return true;
+        }
+        return false;
+    }
+
+    /** 動画プレイヤーのホイール操作・コメントリストの初期表示。 */
+    function initWatch(pageKey) {
+        let player = null;
+        let lastVolumeChange = -Infinity;
+        let commentsHandled = !CONFIG.autoOpenComments;
+        let refreshTimer = null;
+        const readyAt = performance.now() + CONFIG.commentDelayMs;
+
+        function onWheel(event) {
+            if (getPageKey() !== pageKey || !player || !player.slider.isConnected ||
+                event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+                !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+            const { container, slider } = player;
+            const target = event.target;
+            if (!(target instanceof Element) || slider.contains(target) ||
+                target.closest('input, textarea, select, [contenteditable="true"], [role="slider"]') ||
+                isScrollableArea(target, container) || !event.cancelable) return;
+
+            // スライダー自体のホイール操作は従来どおりニコニコ側に任せる。
+            event.preventDefault();
+            const now = performance.now();
+            if (now - lastVolumeChange < CONFIG.volumeThrottleMs) return;
+            lastVolumeChange = now;
+
+            // 既存の音量UIや保存処理と同期させるため、元のキー操作方式を維持する。
+            slider.focus({ preventScroll: true });
+            const up = event.deltaY < 0;
+            const key = up ? 'ArrowUp' : 'ArrowDown';
+            const keyCode = up ? 38 : 40;
+            slider.dispatchEvent(new KeyboardEvent('keydown', {
+                key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true
+            }));
+        }
+
+        function updatePlayer() {
+            if (!CONFIG.volumeWheel) return;
+            const next = findPlayer();
+            if (player?.container === next?.container && player?.slider === next?.slider) return;
+            player?.container.removeEventListener('wheel', onWheel);
+            player = next;
+            lastVolumeChange = -Infinity;
+            player?.container.addEventListener('wheel', onWheel, { passive: false });
+        }
+
+        function openComments() {
+            if (commentsHandled || performance.now() < readyAt) return;
+            const button = Array.from(document.querySelectorAll(SELECTOR.commentToggle)).find(canClick);
+            if (!button) return;
+            const expanded = button.getAttribute('aria-expanded');
+            const panelId = button.getAttribute('aria-controls');
+            const panel = panelId && document.getElementById(panelId);
+            // 意味の明確な属性を優先し、なければ従来のクラス判定を使う。
+            const isOpen = expanded === 'true' || (expanded !== 'false' &&
+                (panel ? isVisible(panel) :
+                    Array.from(document.querySelectorAll(SELECTOR.commentPanel)).some(isVisible)));
+            commentsHandled = true;
+            if (!isOpen) button.click();
+        }
+
+        function onManualCommentClick(event) {
+            // 手動操作を優先し、自動展開によって閉じ直されることを防ぐ。
+            if (event.isTrusted && event.target instanceof Element &&
+                event.target.closest(SELECTOR.commentToggle)) commentsHandled = true;
+        }
+
+        function refresh() {
+            refreshTimer = null;
+            if (getPageKey() !== pageKey) return;
+            updatePlayer();
+            openComments();
+        }
+
+        function scheduleRefresh() {
+            if (refreshTimer === null) refreshTimer = setTimeout(refresh, CONFIG.domCheckMs);
+        }
+
+        // DOM再生成や遅延ロードに対応。頻繁な変化をまとめて確認する。
+        const observer = new MutationObserver(scheduleRefresh);
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        document.addEventListener('click', onManualCommentClick, true);
+        // DOM変化がなくても初期展開を試行する。
+        const commentTimer = setTimeout(scheduleRefresh, CONFIG.commentDelayMs);
+        // CSSだけで表示状態が変わった場合や、遅れて出現するボタンも確認する。
+        const fallbackTimer = setInterval(scheduleRefresh, 1000);
+        refresh();
+
+        return () => {
+            observer.disconnect();
+            clearTimeout(refreshTimer);
+            clearTimeout(commentTimer);
+            clearInterval(fallbackTimer);
+            player?.container.removeEventListener('wheel', onWheel);
+            document.removeEventListener('click', onManualCommentClick, true);
+        };
+    }
+
+    /** ページ内遷移に対応し、旧画面の処理を解除してから初期化する。 */
+    function syncPage() {
+        const pageKey = getPageKey();
+        if (pageKey === currentPageKey) return;
+        disposePage();
+        currentPageKey = pageKey;
+        darkMode?.refresh();
+        const cleanup = [];
+        const type = getPageType();
+        if (type === 'timeline' && CONFIG.autoLoadTimeline) cleanup.push(initTimeline());
+        if (type === 'watch' && (CONFIG.volumeWheel || CONFIG.autoOpenComments)) {
+            cleanup.push(initWatch(pageKey));
+        }
+        disposePage = () => cleanup.forEach(fn => fn());
+    }
+
+    // 配色は全ページ共通。SPA 遷移でも監視を再登録しない。
+    let darkMode = null;
+    try {
+        if (CONFIG.darkMode) darkMode = initNicovideoDarkMode();
+    } catch (error) {
+        document.documentElement.setAttribute('data-nvm-dark-status', 'error');
+        console.error('[Nicovideo_mod] ダークモード初期化失敗:', error);
+    }
+    console.info('[Nicovideo_mod] v1.3.2', document.documentElement.getAttribute('data-nvm-dark-status') || 'dark mode off');
+    window.addEventListener('popstate', syncPage);
+    // pushState / replaceState による遷移も検知する。サイト側のAPIは上書きしない。
+    setInterval(syncPage, CONFIG.navigationCheckMs);
+    syncPage();
+})();

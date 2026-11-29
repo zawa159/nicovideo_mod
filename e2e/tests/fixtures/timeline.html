@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>模擬ニコレポ</title>
+<main style="height: 5000px; background: white; color: black">ニコレポ</main>
+<button type="button" class="Timeline-more" data-loads="0">さらに表示</button>
+<script>
+  const more = document.querySelector('.Timeline-more');
+  more.addEventListener('click', () => { more.dataset.loads = String(Number(more.dataset.loads) + 1); });
+</script>
+</html>

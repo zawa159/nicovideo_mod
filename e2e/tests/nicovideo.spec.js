@@ -1,0 +1,171 @@
+const { mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { expect, test: base } = require('@playwright/test');
+const { getExtensionWorker, launchExtension, popupUrl } = require('../extension');
+
+const origin = 'https://www.nicovideo.jp';
+const watchUrl = origin + '/watch/e2e-fixture';
+const timelineUrl = origin + '/my';
+const fixtures = new Map([
+  [watchUrl, 'watch.html'],
+  [timelineUrl, 'timeline.html'],
+]);
+
+const test = base.extend({
+  extension: async ({}, use, testInfo) => {
+    const profile = await mkdtemp(path.join(tmpdir(), 'nicovideo-e2e-'));
+    const logs = [];
+    let context;
+    try {
+      context = await launchExtension(profile, true);
+      context.on('console', message => logs.push(`[${message.type()}] ${message.text()}`));
+      context.on('weberror', error => logs.push(error.error().stack));
+      await context.route(/^https?:\/\//, route => {
+        const fixture = fixtures.get(route.request().url());
+        if (!fixture) return route.abort();
+        return route.fulfill({
+          path: path.join(__dirname, 'fixtures', fixture),
+          contentType: 'text/html; charset=utf-8',
+        });
+      });
+      const worker = await getExtensionWorker(context);
+      await use({ context, worker });
+    } finally {
+      try {
+        if (testInfo.status !== testInfo.expectedStatus && logs.length) {
+          await testInfo.attach('browser-log', {
+            body: logs.join('\n'),
+            contentType: 'text/plain; charset=utf-8',
+          });
+        }
+      } finally {
+        try {
+          await context?.close();
+        } finally {
+          await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        }
+      }
+    }
+  },
+});
+
+test('拡張機能が読み込まれ、倍速設定の初期値が表示される', async ({ extension }) => {
+  const { context, worker } = extension;
+  const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+  expect(manifest.name).toBe('Nicovideo_mod');
+  expect(manifest.action.default_popup).toBe('popup.html');
+
+  const popup = await context.newPage();
+  await popup.goto(popupUrl(worker));
+  await expect(popup.getByRole('checkbox', { name: '1x', exact: true })).toBeEnabled();
+  await expect(popup.getByRole('checkbox', { name: '1x', exact: true })).toBeChecked();
+  await expect(popup.getByRole('checkbox', { name: '1.25x' })).toBeChecked();
+  await expect(popup.getByRole('checkbox', { name: '1.5x' })).not.toBeChecked();
+  await expect(popup.getByRole('checkbox', { name: '2x', exact: true })).not.toBeChecked();
+});
+
+test('ポップアップの表示設定が保存され、開いている動画ページにも反映される', async ({ extension }) => {
+  const { context, worker } = extension;
+  const page = await context.newPage();
+  await page.goto(watchUrl);
+  const group = page.getByRole('group', { name: '倍速ショートカット' });
+  await expect(group.getByRole('button')).toHaveText(['1x', '1.25x']);
+
+  const popup = await context.newPage();
+  await popup.goto(popupUrl(worker));
+  await popup.getByRole('button', { name: 'すべて表示' }).click();
+  await expect(group.getByRole('button')).toHaveText(['1x', '1.25x', '1.5x', '2x']);
+  await popup.reload();
+  await expect(popup.getByRole('checkbox', { name: '2x', exact: true })).toBeChecked();
+  await popup.getByRole('button', { name: '一般会員向け' }).click();
+  await expect(group.getByRole('button')).toHaveText(['1x', '1.25x']);
+  await popup.getByRole('checkbox', { name: '1x', exact: true }).uncheck();
+  await popup.getByRole('checkbox', { name: '1.25x' }).uncheck();
+  await expect(page.locator('.nvm-speed-buttons')).toHaveCount(0);
+  await popup.reload();
+  await expect(popup.getByRole('checkbox', { name: '1.25x' })).toBeEnabled();
+  await expect(popup.getByRole('checkbox', { checked: true })).toHaveCount(0);
+});
+
+test('倍速ショートカットは標準メニューで選べる速度だけ変更する', async ({ extension }) => {
+  const { context } = extension;
+  const page = await context.newPage();
+  await page.goto(watchUrl);
+  const group = page.getByRole('group', { name: '倍速ショートカット' });
+  const allowed = group.getByRole('button', { name: '1.25倍速' });
+  await allowed.click();
+  await expect(allowed).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('video')).toHaveJSProperty('playbackRate', 1.25);
+  const nativeSelect = page.locator('#panel select');
+  await expect(nativeSelect).toHaveAttribute('data-last-change', '1.25');
+  await expect(page.locator('#settings')).toHaveAttribute('aria-expanded', 'false');
+  await expect(group).toHaveAttribute('data-status', 'ready');
+
+  const popup = await context.newPage();
+  await popup.goto(popupUrl(extension.worker));
+  await popup.getByRole('button', { name: 'すべて表示' }).click();
+  await page.bringToFront();
+  await group.getByRole('button', { name: '2倍速' }).click();
+  await expect(group).toHaveAttribute('data-status', 'unavailable');
+  await expect(page.locator('video')).toHaveJSProperty('playbackRate', 1.25);
+  await expect(nativeSelect).toHaveAttribute('data-last-change', '1.25');
+  await expect(page.locator('#settings')).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('動画上のホイールが音量キーを送り、閉じたコメント欄が初期展開される', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  await expect(page.getByRole('group', { name: '倍速ショートカット' })).toBeVisible();
+  await expect(page.locator('#comments')).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('video').hover();
+  await page.mouse.wheel(0, -100);
+  await expect(page.getByRole('slider', { name: 'volume' })).toHaveAttribute('data-last-key', 'ArrowUp');
+  await expect(page.locator('#comment-list')).toBeVisible({ timeout: 10_000 });
+});
+
+test('ニコレポにダークモードを適用し、ページ末尾付近で先読みする', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(timelineUrl);
+  await expect(page.locator('html')).toHaveAttribute('data-nvm-dark-status', 'user-css');
+  const main = page.getByRole('main');
+  await expect(main).toHaveAttribute('data-nvm-dark-surface', /.+/);
+  await expect(main).not.toHaveCSS('background-color', 'rgb(255, 255, 255)');
+
+  const more = page.getByRole('button', { name: 'さらに表示' });
+  await expect(more).toHaveAttribute('data-loads', '0');
+  await more.scrollIntoViewIfNeeded();
+  await expect(more).toHaveAttribute('data-loads', '1');
+});
+
+test('標準の速度メニューで変更した速度をショートカットに反映する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  const group = page.getByRole('group', { name: '倍速ショートカット' });
+  const normal = group.getByRole('button', { name: '1倍速', exact: true });
+  const faster = group.getByRole('button', { name: '1.25倍速' });
+  await expect(normal).toHaveAttribute('aria-pressed', 'true');
+
+  const settings = page.getByRole('button', { name: '設定', exact: true });
+  await settings.click();
+  await page.getByRole('combobox', { name: '再生速度' }).selectOption('1.25');
+  await expect(page.locator('video')).toHaveJSProperty('playbackRate', 1.25);
+  await expect(normal).toHaveAttribute('aria-pressed', 'false');
+  await expect(faster).toHaveAttribute('aria-pressed', 'true');
+  await expect(settings).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('SPAで動画ページを離れると倍速ボタンを外し、戻ると一組だけ表示する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  const group = page.getByRole('group', { name: '倍速ショートカット' });
+  await expect(group).toHaveCount(1);
+
+  await page.evaluate(() => history.pushState(null, '', '/'));
+  await expect(group).toHaveCount(0);
+
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(watchUrl);
+  await expect(group).toHaveCount(1);
+  await expect(group.getByRole('button')).toHaveText(['1x', '1.25x']);
+});

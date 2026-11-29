@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>模擬動画ページ</title>
+<main>
+  <video width="480" height="270"></video>
+  <div style="display: flex; gap: 8px">
+    <button type="button">再生</button>
+    <button type="button" aria-expanded="false" id="settings">設定</button>
+    <input type="range" role="slider" aria-label="volume" value="50">
+  </div>
+  <div id="panel" data-nvpc-scope="watch-floating-panel" data-nvpc-part="floating" hidden>
+    <select aria-label="再生速度">
+      <option value="1">1x</option>
+      <option value="1.25">1.25x</option>
+      <option value="1.5" disabled>1.5x</option>
+      <option value="2" disabled>2x</option>
+    </select>
+  </div>
+</main>
+<button type="button" id="comments" aria-label="コメントリスト を開閉する"
+  aria-expanded="false" aria-controls="comment-list">コメント</button>
+<div id="comment-list" hidden>コメント一覧</div>
+<script>
+  const video = document.querySelector('video');
+  const gear = document.querySelector('#settings');
+  const panel = document.querySelector('#panel');
+  gear.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    gear.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  const speed = panel.querySelector('select');
+  speed.addEventListener('change', () => {
+    speed.dataset.lastChange = speed.value;
+    video.playbackRate = Number(speed.value);
+  });
+  const volume = document.querySelector('[aria-label="volume"]');
+  volume.addEventListener('keydown', event => { volume.dataset.lastKey = event.key; });
+  const comments = document.querySelector('#comments');
+  const list = document.querySelector('#comment-list');
+  comments.addEventListener('click', () => {
+    list.hidden = !list.hidden;
+    comments.setAttribute('aria-expanded', String(!list.hidden));
+  });
+</script>
+</html>

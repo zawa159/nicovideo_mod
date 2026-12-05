@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Nicovideo_mod",
-  "version": "1.4.6",
-  "version_name": "1.4.6",
+  "version": "1.4.6.1",
+  "version_name": "1.4.6.1 (dev)",
   "description": "ニコニコ動画の独立ダークモードと操作補助",
   "content_scripts": [
     {
@@ -15,6 +15,7 @@
         "speed-settings.js",
         "darkmode.js",
         "playback-speed.js",
+        "playback-repeat.js",
         "content.js"
       ],
       "run_at": "document_end",

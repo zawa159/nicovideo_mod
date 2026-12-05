@@ -7,6 +7,7 @@
         autoLoadTimeline: true,
         volumeWheel: true,
         playbackSpeedButtons: true,
+        playbackRepeatButton: true,
         autoOpenComments: true,
         timelinePreloadPx: 2500,
         timelineCooldownMs: 1000,
@@ -156,9 +157,14 @@
     /** 動画プレイヤーのホイール操作・コメントリストの初期表示。 */
     function initWatch(pageKey) {
         let player = null;
-        const speedButtons = CONFIG.playbackSpeedButtons ? initNicovideoPlaybackSpeed(CONFIG, {
-            isVisible, canClick, runCleanup, isCurrentPage: () => getPageKey() === pageKey
-        }) : null;
+        const playerHelpers = {
+            isVisible, canClick, runCleanup, isCurrentPage: () => getPageKey() === pageKey,
+            waitForRepeat: () => repeatButton?.whenIdle(),
+            waitForSpeed: () => speedButtons?.whenIdle(),
+            isSpeedBusy: () => speedButtons?.isBusy() ?? false
+        };
+        const speedButtons = CONFIG.playbackSpeedButtons ? initNicovideoPlaybackSpeed(CONFIG, playerHelpers) : null;
+        const repeatButton = CONFIG.playbackRepeatButton ? initNicovideoPlaybackRepeat(playerHelpers) : null;
         let lastVolumeChange = -Infinity;
         let commentsHandled = !CONFIG.autoOpenComments;
         let refreshTimer = null;
@@ -191,9 +197,10 @@
         }
 
         function updatePlayer() {
-            if (!CONFIG.volumeWheel && !speedButtons) return;
+            if (!CONFIG.volumeWheel && !speedButtons && !repeatButton) return;
             const next = findPlayer();
             speedButtons?.update(next);
+            repeatButton?.update(next);
             if (!CONFIG.volumeWheel) return;
             if (player?.container === next?.container && player?.slider === next?.slider) return;
             player?.container.removeEventListener('wheel', onWheel);
@@ -247,6 +254,7 @@
         return () => runCleanup(
             () => observer.disconnect(),
             () => speedButtons?.dispose(),
+            () => repeatButton?.dispose(),
             () => clearTimeout(refreshTimer),
             () => clearTimeout(commentTimer),
             () => clearInterval(fallbackTimer),
@@ -267,7 +275,8 @@
         const cleanup = [];
         const type = getPageType();
         if (type === 'timeline' && CONFIG.autoLoadTimeline) cleanup.push(initTimeline());
-        if (type === 'watch' && (CONFIG.volumeWheel || CONFIG.autoOpenComments || CONFIG.playbackSpeedButtons)) {
+        if (type === 'watch' && (CONFIG.volumeWheel || CONFIG.autoOpenComments ||
+            CONFIG.playbackSpeedButtons || CONFIG.playbackRepeatButton)) {
             cleanup.push(initWatch(pageKey));
         }
         disposePage = () => runCleanup(...cleanup);
@@ -281,7 +290,9 @@
         document.documentElement.setAttribute('data-nvm-dark-status', 'error');
         console.error('[Nicovideo_mod] ダークモード初期化失敗:', error);
     }
-    console.info('[Nicovideo_mod] v1.4.5.1 (dev)', document.documentElement.getAttribute('data-nvm-dark-status') || 'dark mode off');
+    const manifest = globalThis.chrome?.runtime?.getManifest?.();
+    const version = manifest?.version_name || manifest?.version;
+    console.info('[Nicovideo_mod]', version, document.documentElement.getAttribute('data-nvm-dark-status') || 'dark mode off');
     window.addEventListener('popstate', syncPage);
     // pushState / replaceState による遷移も検知する。サイト側のAPIは上書きしない。
     setInterval(syncPage, CONFIG.navigationCheckMs);

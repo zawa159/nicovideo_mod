@@ -7,10 +7,12 @@ const { getExtensionWorker, launchExtension, popupUrl } = require('../extension'
 const origin = 'https://www.nicovideo.jp';
 const watchUrl = origin + '/watch/e2e-fixture';
 const secondWatchUrl = origin + '/watch/e2e-next';
+const repeatUrl = origin + '/watch/e2e-repeat';
 const timelineUrl = origin + '/my';
 const cleanupUrl = origin + '/e2e-cleanup';
 const fixtures = new Map([
   [watchUrl, 'watch.html'],
+  [repeatUrl, 'watch-repeat.html'],
   [timelineUrl, 'timeline.html'],
   [cleanupUrl, 'watch.html'],
 ]);
@@ -321,4 +323,179 @@ test('Chromiumで拡張機能を再読み込みした後も旧動画ページを
   await page.goto(watchUrl);
   await expect(group).toHaveCount(1);
   await expect(group.getByRole('button', { name: '1.25倍速' })).toBeEnabled();
+});
+
+test('リピートの初期ONとワンクリックによるON/OFFを反映し、設定を描画しない', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.addInitScript(() => {
+    window.repeatPanelFrames = { rendered: 0, visible: 0 };
+    function measure() {
+      const panel = document.getElementById('panel');
+      if (panel?.getClientRects().length) {
+        const style = getComputedStyle(panel);
+        window.repeatPanelFrames.rendered++;
+        if (style.visibility === 'visible' && Number(style.opacity) > 0) window.repeatPanelFrames.visible++;
+      }
+      requestAnimationFrame(measure);
+    }
+    requestAnimationFrame(measure);
+  });
+  await page.goto(repeatUrl);
+  const button = page.getByRole('button', { name: 'リピート再生', exact: true });
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toHaveAttribute('title', 'リピート再生: ON');
+  await expect(page.locator('.nvm-speed-buttons + .nvm-repeat-button')).toHaveCount(1);
+  const on = page.locator('input[name="repeat"][value="ON"]');
+  const other = page.locator('input[name="next"][value="OFF"]');
+  for (const value of [false, true]) {
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', String(value));
+    await expect(button).toHaveAttribute('title', 'リピート再生: ' + (value ? 'ON' : 'OFF'));
+    await expect(on).toHaveJSProperty('checked', value);
+    await expect(other).toHaveJSProperty('checked', true);
+    await expect(button).toBeEnabled();
+    await expect(page.locator('#panel')).toBeHidden();
+  }
+  const frames = await page.evaluate(() => window.repeatPanelFrames);
+  expect(frames.rendered).toBeGreaterThan(0);
+  expect(frames.visible).toBe(0);
+});
+
+test('標準メニューの操作でリピート表示が変わり、手動で開いた設定は表示される', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(repeatUrl);
+  const button = page.getByRole('button', { name: 'リピート再生', exact: true });
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toBeEnabled();
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  const panel = page.locator('#panel');
+  await expect(panel).toBeVisible();
+  const repeat = panel.getByRole('radiogroup', { name: 'リピート再生' });
+  await repeat.locator('label').filter({ hasText: 'OFF' }).click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await repeat.locator('label').filter({ hasText: 'ON' }).click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel).toHaveAttribute('data-status', 'open');
+});
+
+test('標準リピートONでは動画の終了後に先頭へ戻り、OFFでは終了する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(repeatUrl);
+  const button = page.getByRole('button', { name: 'リピート再生', exact: true });
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toBeEnabled();
+  const video = page.locator('video');
+  async function playNearEnd() {
+    await video.evaluate(async element => {
+      delete element.dataset.ended;
+      element.currentTime = element.duration - 0.12;
+      await element.play();
+    });
+  }
+  await playNearEnd();
+  await expect(video).toHaveAttribute('data-ended', 'repeat');
+  await expect.poll(() => video.evaluate(element => element.currentTime)).toBeLessThan(1);
+  await expect(video).toHaveJSProperty('ended', false);
+  await video.evaluate(element => element.pause());
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toBeEnabled();
+  await playNearEnd();
+  await expect(video).toHaveAttribute('data-ended', 'stop');
+  await expect(video).toHaveJSProperty('ended', true);
+});
+
+test('動画間遷移で旧リピートの操作を破棄し、新しいページで一つだけ表示する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(repeatUrl);
+  const button = page.locator('.nvm-repeat-button');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toBeEnabled();
+  const old = await button.elementHandle();
+  await page.evaluate(() => document.querySelector('.nvm-repeat-button').click());
+  await expect(page.locator('html')).toHaveAttribute('data-nvm-repeat-menu', '');
+  await spaNavigate(page, origin + '/watch/e2e-repeat-next');
+  await expect.poll(() => old.evaluate(element => element.isConnected)).toBe(false);
+  await expect(button).toHaveCount(1);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html[data-nvm-repeat-menu]')).toHaveCount(0);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toBeEnabled();
+  await spaNavigate(page, cleanupUrl);
+  await expect(button).toHaveCount(0);
+  await expect(page.locator('html[data-nvm-repeat-menu], [data-nvm-repeat-row]')).toHaveCount(0);
+});
+
+test('リピートボタンは狭い操作バーで退避し、全画面と通常表示で操作できる', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.setViewportSize({ width: 1200, height: 840 });
+  await page.goto(repeatUrl);
+  const button = page.locator('.nvm-repeat-button');
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveCSS('height', '24px');
+  expect(await button.getAttribute('data-compact')).toBeNull();
+  await page.setViewportSize({ width: 480, height: 760 });
+  await expect(button).toHaveAttribute('data-compact', '');
+  const boxes = await Promise.all([button.boundingBox(), page.locator('#seekbar').boundingBox(), page.locator('#controls').boundingBox()]);
+  const [repeat, seek, controls] = boxes;
+  expect(repeat.y + repeat.height).toBeLessThanOrEqual(seek.y);
+  expect(repeat.x).toBeGreaterThanOrEqual(controls.x);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+
+  await page.setViewportSize({ width: 1200, height: 840 });
+  await page.getByRole('button', { name: '全画面' }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => document.exitFullscreen());
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await expect(button).toHaveCount(1);
+});
+
+test('倍速とリピートを続けて押しても、どちらの標準設定操作も完了する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(repeatUrl);
+  const repeat = page.locator('.nvm-repeat-button');
+  const video = page.locator('video');
+  await expect(repeat).toHaveAttribute('aria-pressed', 'true');
+  await expect(repeat).toBeEnabled();
+  await page.evaluate(() => {
+    document.querySelector('.nvm-repeat-button').click();
+    document.querySelector('.nvm-speed-buttons [aria-label="1.25倍速"]').click();
+  });
+  await expect(repeat).toHaveAttribute('aria-pressed', 'false');
+  await expect(video).toHaveJSProperty('playbackRate', 1.25);
+  await expect(page.locator('#panel')).toBeHidden();
+
+  await page.evaluate(() => {
+    document.querySelector('.nvm-speed-buttons [aria-label="1倍速"]').click();
+    document.querySelector('.nvm-repeat-button').click();
+  });
+  await expect(video).toHaveJSProperty('playbackRate', 1);
+  await expect(repeat).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#panel')).toBeHidden();
+});
+
+test('リピート操作後も倍速ボタン、ホイール音量とコメントの自動展開が動作する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(repeatUrl);
+  const repeat = page.locator('.nvm-repeat-button');
+  await expect(repeat).toHaveAttribute('aria-pressed', 'true');
+  await expect(repeat).toBeEnabled();
+  await repeat.click();
+  await expect(repeat).toHaveAttribute('aria-pressed', 'false');
+  await expect(repeat).toBeEnabled();
+  const faster = page.getByRole('button', { name: '1.25倍速' });
+  await faster.click();
+  await expect(faster).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('video')).toHaveJSProperty('playbackRate', 1.25);
+  await expect(repeat).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('video').hover();
+  await page.mouse.wheel(0, -100);
+  await expect(page.getByRole('slider', { name: 'volume' })).toHaveAttribute('data-last-key', 'ArrowUp');
+  await expect(page.locator('#comment-list')).toBeVisible({ timeout: 10000 });
 });

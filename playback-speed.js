@@ -1,3 +1,37 @@
+/** 再生ボタンを起点に、操作バーの横並びの列と挿入位置を取得する。 */
+function findNicovideoPlayerControlPlacement({ container, slider }, { isVisible, canClick }) {
+    const controls = 'button, [role="button"]';
+    const label = element => (element.getAttribute('aria-label') || element.getAttribute('title') || element.textContent || '').trim();
+    const isNative = element => !element.closest('.nvm-speed-buttons, .nvm-repeat-button');
+    const playing = /^(?:動画を)?(?:再生|一時停止|停止)(?:する|ボタン)?$|^(?:play|pause)(?: video)?$/i;
+    const settings = /^(?:プレイヤー|動画)?\s*設定(?:を(?:開く|閉じる|開閉する)|メニュー)?$|^(?:player )?settings(?: menu)?$/i;
+    const buttons = root => [...root.querySelectorAll(controls)].filter(isNative);
+
+    function horizontal(row) {
+        const style = getComputedStyle(row);
+        return /^(?:inline-)?flex$/.test(style.display) && style.flexDirection === 'row' &&
+            !row.closest(controls);
+    }
+
+    for (const play of buttons(container).filter(element => playing.test(label(element)) && isVisible(element))) {
+        // 再生ボタンのある横並びの操作列に挿入。動画中央の再生ボタンは対象外。
+        for (let anchor = play, row = play.parentElement; row && row !== container; anchor = row, row = row.parentElement) {
+            if (!horizontal(row)) continue;
+            if (buttons(row).some(element => !anchor.contains(element) && isVisible(element)) ||
+                (row.contains(slider) && !anchor.contains(slider))) return { row, anchor };
+        }
+    }
+
+    // 再生ボタンのラベルが異なる場合は音量／設定を含む操作列の左端。
+    for (let row = slider.parentElement; row && row !== container; row = row.parentElement) {
+        if (!horizontal(row)) continue;
+        const candidates = buttons(row);
+        if (candidates.filter(isVisible).length >= 2 &&
+            candidates.some(element => settings.test(label(element)) && canClick(element))) return { row, anchor: null };
+    }
+    return null;
+}
+
 /** 動画の標準再生速度メニューを操作するショートカットボタン。 */
 let nvmSpeedMaskCssPromise;
 function initNicovideoPlaybackSpeed(config, helpers) {
@@ -14,10 +48,10 @@ function initNicovideoPlaybackSpeed(config, helpers) {
     const PANEL = '[data-nvpc-scope="watch-floating-panel"][data-nvpc-part="floating"]';
     const RATE = /再生速度|playback (?:speed|rate)/i;
     const SETTINGS = /^(?:プレイヤー|動画)?\s*設定(?:を(?:開く|閉じる|開閉する)|メニュー)?$|^(?:player )?settings(?: menu)?$/i;
-    const PLAY = /^(?:動画を)?(?:再生|一時停止|停止)(?:する|ボタン)?$|^(?:play|pause)(?: video)?$/i;
     const CONTROLS = 'button, [role="button"]';
     let player = null, video = null, disposed = false, busy = false, generation = 0;
     let feedbackTimer = null;
+    let onIdle = null;
     let activeMenuMask = null;
     // 操作完了後も退場中のメニューだけを隠す。次の操作を待たせない。
     let parkedMenuMask = null;
@@ -40,7 +74,7 @@ function initNicovideoPlaybackSpeed(config, helpers) {
     // 事前に USER CSS を挿入してクリック時の描画に間に合わせる。
     prepareMaskCss();
     const label = el => (el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '').trim();
-    const native = el => !el.closest('.nvm-speed-buttons');
+    const native = el => !el.closest('.nvm-speed-buttons, .nvm-repeat-button');
     const find = (root, selector, test = () => true) => [...root.querySelectorAll(selector)].find(el => native(el) && test(el));
     const settingsButton = root => find(root, 'button[data-watch-floating-panel="trigger"]', el => SETTINGS.test(label(el)) && canClick(el)) || find(root, CONTROLS, el => SETTINGS.test(label(el)) && canClick(el));
     function visiblePanel() {
@@ -116,32 +150,6 @@ function initNicovideoPlaybackSpeed(config, helpers) {
     const unsubscribeSettings = NVM_SPEED_SETTINGS.subscribe(setVisibleRates, error => {
         console.warn('[Nicovideo_mod] speed settings:', error);
     });
-    function horizontal(el) {
-        const s = getComputedStyle(el);
-        return /^(?:inline-)?flex$/.test(s.display) && s.flexDirection === 'row';
-    }
-    function directChild(parent, node) {
-        while (node && node.parentElement !== parent) node = node.parentElement;
-        return node;
-    }
-    function findPlacement(root, slider) {
-        const plays = [...root.querySelectorAll(CONTROLS)].filter(el => native(el) && PLAY.test(label(el)) && isVisible(el));
-        // 再生ボタンのある横並びの操作列に挿入。動画中央の再生ボタンは対象外。
-        for (const play of plays) {
-            for (let row = play.parentElement; row && row !== root; row = row.parentElement) {
-                if (!horizontal(row) || row.closest('button, [role="button"]')) continue;
-                const anchor = directChild(row, play);
-                if (anchor && [...row.querySelectorAll(CONTROLS)].some(el => native(el) && !anchor.contains(el) && isVisible(el))) return { row, anchor };
-                if (anchor && row.contains(slider) && !anchor.contains(slider)) return { row, anchor };
-            }
-        }
-        // 再生ボタンのラベルが異なる場合は音量／設定を含む操作列の左端。
-        for (let row = slider.parentElement; row && row !== root; row = row.parentElement) {
-            if (!horizontal(row) || row.closest('button, [role="button"]')) continue;
-            if ([...row.querySelectorAll(CONTROLS)].filter(el => native(el) && isVisible(el)).length >= 2 && settingsButton(row)) return { row, anchor: null };
-        }
-        return null;
-    }
     function update(next) {
         if (disposed) return;
         if (next?.video !== video || next?.container !== player?.container) {
@@ -157,7 +165,7 @@ function initNicovideoPlaybackSpeed(config, helpers) {
         } else { player = next; }
         if (!player || !video || !visibleRates.length) { group.remove(); return; }
         if (group.isConnected && player.container.contains(group) && isVisible(group)) { sync(); return; }
-        const placement = findPlacement(player.container, player.slider);
+        const placement = findNicovideoPlayerControlPlacement(player, helpers);
         if (!placement) return;
         const { row, anchor } = placement;
         if (group.parentElement !== row || (anchor && anchor.nextElementSibling !== group)) {
@@ -348,6 +356,9 @@ function initNicovideoPlaybackSpeed(config, helpers) {
             gear: expandedState(settings), speed: expandedState(openedTrigger), ...(mask?.details() || {}) });
         let result = 'failed', message = '標準の再生速度メニューを操作できませんでした。';
         try {
+            const repeatPending = helpers.waitForRepeat();
+            if (repeatPending) await repeatPending;
+            if (!valid()) return;
             await prepareMaskCss();
             if (!valid()) return;
             // 直前の自動操作で閉じ損ねたパネルは再利用する。退場中なら一旦閉鎖を待つ。
@@ -482,11 +493,17 @@ function initNicovideoPlaybackSpeed(config, helpers) {
             } finally {
                 if (mask && parkedMenuMask !== mask) mask.release();
                 busy = false;
+                const notifyIdle = onIdle;
+                onIdle = null;
+                notifyIdle?.();
                 if (!disposed) sync();
             }
         }
     }
-    return { update, dispose() {
+    return { update,
+        isBusy: () => busy,
+        whenIdle: () => busy ? new Promise(resolve => { onIdle = resolve; }) : null,
+        dispose() {
         if (disposed) return;
         disposed = true;
         generation++;

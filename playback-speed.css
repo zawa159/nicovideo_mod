@@ -34,3 +34,50 @@
 /* サイト側のボタン表示指定に関係なく、非表示設定を優先する。 */
 .nvm-speed-buttons > button[hidden] { display: none !important; }
 
+
+/* 倍速ボタンと並ぶ標準リピートのショートカット。 */
+.nvm-repeat-button {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-grid;
+    place-items: center;
+    align-self: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid #737373;
+    border-radius: 4px;
+    background: #292929;
+    color: #ccc;
+    cursor: pointer;
+    pointer-events: auto;
+}
+.nvm-repeat-button svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.nvm-repeat-button:hover { background: #484848; }
+.nvm-repeat-button[aria-pressed="true"] { background: #0074cc; border-color: #79c4ff; color: #fff; }
+.nvm-repeat-button:focus-visible { outline: 2px solid #8ecaff; outline-offset: 2px; }
+.nvm-repeat-button:disabled { cursor: wait; }
+
+[data-nvm-repeat-row] { position: relative; }
+.nvm-repeat-button[data-compact] {
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-end: calc(100% + 12px);
+    z-index: 1;
+}
+
+/* 標準設定を読み取る／変更する間だけ、設定パネルと退場アニメーションを隠す。 */
+html[data-nvm-repeat-menu] [data-nvpc-scope="watch-floating-panel"][data-nvpc-part="floating"][aria-label="動画プレーヤー設定"] {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}

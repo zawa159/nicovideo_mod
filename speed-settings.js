@@ -9,6 +9,8 @@ const NVM_SPEED_SETTINGS = (() => {
     async function save(value) {
         await chrome.storage.local.set({ [key]: normalize(value) });
     }
+    const isContextInvalidated = error => /^Extension context invalidated\.?$/.test(error?.message);
+
     function subscribe(onChange, onError = console.warn) {
         let active = true;
         let revision = 0;
@@ -17,14 +19,35 @@ const NVM_SPEED_SETTINGS = (() => {
             revision++;
             onChange(normalize(changes[key].newValue));
         }
-        chrome.storage.onChanged.addListener(changed);
+        let storage, changeEvent;
+        try {
+            storage = globalThis.chrome?.storage;
+            changeEvent = storage?.onChanged;
+            if (!changeEvent) return () => {};
+            changeEvent.addListener(changed);
+        } catch (error) {
+            if (!isContextInvalidated(error)) throw error;
+            return () => {};
+        }
         // 読み込み中に変更された場合は、より新しい変更通知を優先する。
-        chrome.storage.local.get(key).then(result => {
-            if (active && revision === 0) onChange(normalize(result[key]));
-        }).catch(error => { if (active && revision === 0) onError(error); });
+        async function readInitial() {
+            try {
+                const result = await storage.local.get(key);
+                if (active && revision === 0) onChange(normalize(result[key]));
+            } catch (error) {
+                if (active && revision === 0 && !isContextInvalidated(error)) onError(error);
+            }
+        }
+        readInitial();
         return () => {
+            if (!active) return;
             active = false;
-            chrome.storage.onChanged.removeListener(changed);
+            // 破棄時の名前空間の状態にかかわらず、登録したイベントから解除する。
+            try {
+                changeEvent.removeListener(changed);
+            } catch (error) {
+                if (!isContextInvalidated(error)) throw error;
+            }
         };
     }
     return Object.freeze({ rates, defaults, save, subscribe });

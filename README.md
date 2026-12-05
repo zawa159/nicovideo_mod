@@ -1,6 +1,6 @@
 # Nicovideo_mod v1.4.5
 
-開発環境を構築する場合は [E2E と preview の手順](e2e/README.md) を参照してください。
+開発環境を構築する場合は [E2E と preview の手順](e2e/README.md) を参照してください。dev の確認版と BUG-NVM-01 の検証状況は [TASKS.md](TASKS.md#不具合) に記録しています。
 
 独立ダークモード・操作補助。PepperMint+ のダークモードは無効にしてください。
 

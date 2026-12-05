@@ -2,7 +2,7 @@
 let nvmSpeedMaskCssPromise;
 function initNicovideoPlaybackSpeed(config, helpers) {
     'use strict';
-    const { isVisible, canClick, isCurrentPage } = helpers;
+    const { isVisible, canClick, isCurrentPage, runCleanup } = helpers;
     const rates = NVM_SPEED_SETTINGS.rates;
     let visibleRates = NVM_SPEED_SETTINGS.defaults;
     const group = document.createElement('div');
@@ -165,7 +165,18 @@ function initNicovideoPlaybackSpeed(config, helpers) {
         }
         sync();
     }
-    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let finishSleep = null;
+    const sleep = ms => new Promise(resolve => {
+        const timer = setTimeout(finish, ms);
+        function finish() {
+            finishSleep = null;
+            resolve();
+        }
+        finishSleep = () => {
+            clearTimeout(timer);
+            finish();
+        };
+    });
     async function waitFor(fn, valid, timeout = 650) {
         const until = performance.now() + timeout;
         do {
@@ -470,18 +481,24 @@ function initNicovideoPlaybackSpeed(config, helpers) {
                 console.warn('[Nicovideo_mod] playback speed cleanup:', error);
             } finally {
                 if (mask && parkedMenuMask !== mask) mask.release();
-                busy = false; sync();
+                busy = false;
+                if (!disposed) sync();
             }
         }
     }
     return { update, dispose() {
-        disposed = true; generation++;
-        activeMenuMask?.release();
-        parkedMenuMask?.release();
-        unsubscribeSettings();
-        clearTimeout(feedbackTimer);
-        video?.removeEventListener('ratechange', sync);
-        video?.removeEventListener('loadedmetadata', sync);
-        group.remove();
+        if (disposed) return;
+        disposed = true;
+        generation++;
+        runCleanup(
+            () => activeMenuMask?.release(),
+            () => parkedMenuMask?.release(),
+            () => unsubscribeSettings(),
+            () => finishSleep?.(),
+            () => clearTimeout(feedbackTimer),
+            () => video?.removeEventListener('ratechange', sync),
+            () => video?.removeEventListener('loadedmetadata', sync),
+            () => group.remove()
+        );
     } };
 }

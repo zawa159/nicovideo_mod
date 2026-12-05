@@ -6,10 +6,13 @@ const { getExtensionWorker, launchExtension, popupUrl } = require('../extension'
 
 const origin = 'https://www.nicovideo.jp';
 const watchUrl = origin + '/watch/e2e-fixture';
+const secondWatchUrl = origin + '/watch/e2e-next';
 const timelineUrl = origin + '/my';
+const cleanupUrl = origin + '/e2e-cleanup';
 const fixtures = new Map([
   [watchUrl, 'watch.html'],
   [timelineUrl, 'timeline.html'],
+  [cleanupUrl, 'watch.html'],
 ]);
 
 const test = base.extend({
@@ -168,4 +171,154 @@ test('SPAで動画ページを離れると倍速ボタンを外し、戻ると�
   await expect(page).toHaveURL(watchUrl);
   await expect(group).toHaveCount(1);
   await expect(group.getByRole('button')).toHaveText(['1x', '1.25x']);
+
+  const previousGroup = await group.elementHandle();
+  await spaNavigate(page, secondWatchUrl);
+  await expect.poll(() => previousGroup.evaluate(element => element.isConnected)).toBe(false);
+  await expect(group).toHaveCount(1);
+  await expect(group.getByRole('button', { name: '1.25倍速' })).toBeEnabled();
+});
+
+function spaNavigate(page, url) {
+  return page.evaluate(url => {
+    history.pushState(null, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, url);
+}
+
+async function openContentWorld(page, url, onException) {
+  const session = await page.context().newCDPSession(page);
+  let world;
+  session.on('Runtime.executionContextCreated', ({ context }) => {
+    if (context.name === 'Nicovideo_mod') world = context.id;
+  });
+  session.on('Runtime.exceptionThrown', ({ exceptionDetails }) => {
+    if (exceptionDetails.executionContextId === world) {
+      onException?.(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    }
+  });
+  await session.send('Runtime.enable');
+  await page.goto(url);
+  await expect(page.locator('html')).toHaveAttribute('data-nvm-dark-status', 'user-css');
+  expect(world).toBeDefined();
+  return async callback => {
+    const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
+      contextId: world,
+      expression: '(' + callback.toString() + ')()',
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (exceptionDetails) throw new Error(result.description);
+    return result.value;
+  };
+}
+
+test('設定リスナー解除の失敗後も動画のリスナーとタイマーを破棄する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  const errors = [];
+  const uncaught = [];
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  const inContentWorld = await openContentWorld(page, cleanupUrl, error => uncaught.push(error));
+  await inContentWorld(() => {
+    const listeners = new Set();
+    const timers = new Map();
+    const observers = new Set();
+    const NativeObserver = MutationObserver;
+    globalThis.MutationObserver = class extends NativeObserver {
+      constructor(callback) {
+        super(callback);
+        if (callback.name === 'scheduleRefresh') observers.add(this);
+      }
+      disconnect() {
+        observers.delete(this);
+        super.disconnect();
+      }
+    };
+    const add = EventTarget.prototype.addEventListener;
+    const remove = EventTarget.prototype.removeEventListener;
+    EventTarget.prototype.addEventListener = function (type, listener, options) {
+      if (['onWheel', 'onManualCommentClick', 'sync'].includes(listener?.name)) {
+        listeners.add(type + ':' + listener.name);
+      }
+      return add.call(this, type, listener, options);
+    };
+    EventTarget.prototype.removeEventListener = function (type, listener, options) {
+      listeners.delete(type + ':' + listener?.name);
+      return remove.call(this, type, listener, options);
+    };
+    const startTimeout = setTimeout;
+    const startInterval = setInterval;
+    globalThis.setTimeout = (callback, ms) => {
+      // メニューが閉じるまでの待機中に遷移させ、タイマーの取消を確認する。
+      const speedWait = ms === 40;
+      const id = startTimeout(() => {
+        timers.delete(id);
+        callback();
+      }, speedWait ? 5000 : ms);
+      if (speedWait || ['refresh', 'scheduleRefresh'].includes(callback.name)) timers.set(id, ms);
+      return id;
+    };
+    globalThis.setInterval = (callback, ms) => {
+      const id = startInterval(callback, ms);
+      if (callback.name === 'scheduleRefresh') timers.set(id, ms);
+      return id;
+    };
+    const stopTimeout = clearTimeout;
+    const stopInterval = clearInterval;
+    globalThis.clearTimeout = id => { timers.delete(id); stopTimeout(id); };
+    globalThis.clearInterval = id => { timers.delete(id); stopInterval(id); };
+    globalThis.watchResources = () => ({
+      listeners: [...listeners].sort(),
+      timers: [...timers.values()].sort((a, b) => a - b),
+      observers: observers.size,
+    });
+    chrome.storage.onChanged.removeListener = () => { throw new Error('unexpected removal failure'); };
+  });
+  await spaNavigate(page, watchUrl);
+  const group = page.locator('.nvm-speed-buttons');
+  await expect(group).toHaveCount(1);
+  const resources = () => inContentWorld(() => globalThis.watchResources());
+  await group.getByRole('button', { name: '1.25倍速' }).click();
+  await expect.poll(async () => (await resources()).timers).toContain(40);
+  await expect(page.locator('html')).toHaveAttribute('data-nvm-speed-auto-menu', 'settings');
+  const before = await resources();
+  expect(before.listeners).toEqual(['click:onManualCommentClick', 'loadedmetadata:sync', 'ratechange:sync', 'wheel:onWheel']);
+  expect(before.timers).toEqual(expect.arrayContaining([1000, 5000]));
+  expect(before.observers).toBe(1);
+
+  await spaNavigate(page, cleanupUrl);
+  await expect(group).toHaveCount(0);
+  await expect(page.locator('html[data-nvm-speed-auto-menu], [data-nvm-speed-mask-target]')).toHaveCount(0);
+  await expect.poll(resources).toEqual({ listeners: [], timers: [], observers: 0 });
+  await spaNavigate(page, cleanupUrl);
+  await expect.poll(() => errors.filter(error => error.includes('unexpected removal failure'))).toHaveLength(1);
+  expect(uncaught).toEqual([]);
+  await spaNavigate(page, secondWatchUrl);
+  await expect(group).toHaveCount(1);
+});
+
+test('Chromiumで拡張機能を再読み込みした後も旧動画ページを破棄できる', async ({ extension }) => {
+  const { context, worker } = extension;
+  const page = await context.newPage();
+  const errors = [];
+  const inContentWorld = await openContentWorld(page, watchUrl, error => errors.push(error));
+  const group = page.locator('.nvm-speed-buttons');
+  await expect(group).toHaveCount(1);
+  expect(await inContentWorld(() => Boolean(chrome.runtime?.id))).toBe(true);
+  const extensionsPage = await context.newPage();
+  await extensionsPage.goto('chrome://extensions/');
+  const developerMode = extensionsPage.locator('extensions-toolbar #devMode');
+  if (await developerMode.getAttribute('aria-checked') !== 'true') await developerMode.click();
+  await expect(developerMode).toHaveAttribute('aria-checked', 'true');
+  const reloaded = context.waitForEvent('serviceworker', { predicate: candidate => candidate.url() === worker.url() });
+  await worker.evaluate(() => { setTimeout(() => chrome.runtime.reload(), 100); });
+  await expect.poll(() => inContentWorld(() => Boolean(chrome.runtime?.id))).toBe(false);
+  await reloaded;
+  await spaNavigate(page, cleanupUrl);
+  await expect(group).toHaveCount(0);
+  expect(errors).toEqual([]);
+
+  await page.goto(watchUrl);
+  await expect(group).toHaveCount(1);
+  await expect(group.getByRole('button', { name: '1.25倍速' })).toBeEnabled();
 });

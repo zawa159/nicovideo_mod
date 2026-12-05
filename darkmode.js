@@ -195,15 +195,16 @@ function initNicovideoDarkMode() {
     root.setAttribute('data-nvm-dark-status', 'author-css');
     // 通常のcontent script CSSに加えて、サイトの!importantに勝てるUSER CSSを適用。
     // 失敗時も通常のCSSで動作を継続する。
-    if (globalThis.chrome?.runtime?.sendMessage) {
-        chrome.runtime.sendMessage({ type: 'nvm-dark-css' }).then(result => {
-            if (!result?.ok) throw new Error(result?.error || 'CSS injection failed');
-            root.setAttribute('data-nvm-dark-status', 'user-css');
-            enqueue(root);
-        }).catch(error => {
-            root.setAttribute('data-nvm-dark-status', 'author-css-fallback');
-            console.warn('[Nicovideo_mod] USER CSS:', error.message);
-        });
-    }
+    Promise.resolve().then(async () => {
+        const runtime = globalThis.chrome?.runtime;
+        if (!runtime?.sendMessage) return;
+        const result = await runtime.sendMessage({ type: 'nvm-dark-css' });
+        if (!result?.ok) throw new Error(result?.error || 'CSS injection failed');
+        root.setAttribute('data-nvm-dark-status', 'user-css');
+        enqueue(root);
+    }).catch(error => {
+        root.setAttribute('data-nvm-dark-status', 'author-css-fallback');
+        console.warn('[Nicovideo_mod] USER CSS:', error.message);
+    });
     return { refresh: () => enqueue(root) };
 }

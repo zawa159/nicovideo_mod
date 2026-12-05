@@ -22,7 +22,7 @@
     if (window !== window.top) {
         if (!CONFIG.darkMode) return;
         if (location.ancestorOrigins[location.ancestorOrigins.length - 1] !== 'https://www.nicovideo.jp') return;
-        chrome.runtime.sendMessage({ type: 'nvm-dark-frame-check' }).then(result => {
+        Promise.resolve().then(() => globalThis.chrome?.runtime?.sendMessage({ type: 'nvm-dark-frame-check' })).then(result => {
             if (result?.ok) initNicovideoDarkMode();
         }).catch(error => console.warn('[Nicovideo_mod] frame:', error.message));
         return;
@@ -41,7 +41,17 @@
     };
 
     let currentPageKey = null;
-    let disposePage = () => {};
+    let disposePage = null;
+
+    function runCleanup(...steps) {
+        for (const step of steps) {
+            try {
+                step();
+            } catch (error) {
+                console.error('[Nicovideo_mod] ページの後片付けに失敗:', error);
+            }
+        }
+    }
 
     // 非表示・無効化されたボタンは自動操作しない。
     function isVisible(element) {
@@ -107,10 +117,10 @@
 
         // 画面につき一度だけ登録し、離脱時に解除する。
         window.addEventListener('scroll', onScroll, { passive: true });
-        return () => {
-            window.removeEventListener('scroll', onScroll);
-            if (frame !== null) cancelAnimationFrame(frame);
-        };
+        return () => runCleanup(
+            () => window.removeEventListener('scroll', onScroll),
+            () => { if (frame !== null) cancelAnimationFrame(frame); }
+        );
     }
 
     /** video と音量スライダーの最も近い共通祖先を取得する。 */
@@ -147,7 +157,7 @@
     function initWatch(pageKey) {
         let player = null;
         const speedButtons = CONFIG.playbackSpeedButtons ? initNicovideoPlaybackSpeed(CONFIG, {
-            isVisible, canClick, isCurrentPage: () => getPageKey() === pageKey
+            isVisible, canClick, runCleanup, isCurrentPage: () => getPageKey() === pageKey
         }) : null;
         let lastVolumeChange = -Infinity;
         let commentsHandled = !CONFIG.autoOpenComments;
@@ -234,23 +244,25 @@
         const fallbackTimer = setInterval(scheduleRefresh, 1000);
         refresh();
 
-        return () => {
-            observer.disconnect();
-            speedButtons?.dispose();
-            clearTimeout(refreshTimer);
-            clearTimeout(commentTimer);
-            clearInterval(fallbackTimer);
-            player?.container.removeEventListener('wheel', onWheel);
-            document.removeEventListener('click', onManualCommentClick, true);
-        };
+        return () => runCleanup(
+            () => observer.disconnect(),
+            () => speedButtons?.dispose(),
+            () => clearTimeout(refreshTimer),
+            () => clearTimeout(commentTimer),
+            () => clearInterval(fallbackTimer),
+            () => player?.container.removeEventListener('wheel', onWheel),
+            () => document.removeEventListener('click', onManualCommentClick, true)
+        );
     }
 
     /** ページ内遷移に対応し、旧画面の処理を解除してから初期化する。 */
     function syncPage() {
         const pageKey = getPageKey();
         if (pageKey === currentPageKey) return;
-        disposePage();
+        const previousDispose = disposePage;
+        disposePage = null;
         currentPageKey = pageKey;
+        previousDispose?.();
         darkMode?.refresh();
         const cleanup = [];
         const type = getPageType();
@@ -258,7 +270,7 @@
         if (type === 'watch' && (CONFIG.volumeWheel || CONFIG.autoOpenComments || CONFIG.playbackSpeedButtons)) {
             cleanup.push(initWatch(pageKey));
         }
-        disposePage = () => cleanup.forEach(fn => fn());
+        disposePage = () => runCleanup(...cleanup);
     }
 
     // 配色は全ページ共通。SPA 遷移でも監視を再登録しない。
@@ -269,7 +281,7 @@
         document.documentElement.setAttribute('data-nvm-dark-status', 'error');
         console.error('[Nicovideo_mod] ダークモード初期化失敗:', error);
     }
-    console.info('[Nicovideo_mod] v1.4.5', document.documentElement.getAttribute('data-nvm-dark-status') || 'dark mode off');
+    console.info('[Nicovideo_mod] v1.4.5.1 (dev)', document.documentElement.getAttribute('data-nvm-dark-status') || 'dark mode off');
     window.addEventListener('popstate', syncPage);
     // pushState / replaceState による遷移も検知する。サイト側のAPIは上書きしない。
     setInterval(syncPage, CONFIG.navigationCheckMs);

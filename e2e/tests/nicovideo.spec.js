@@ -10,11 +10,15 @@ const secondWatchUrl = origin + '/watch/e2e-next';
 const repeatUrl = origin + '/watch/e2e-repeat';
 const timelineUrl = origin + '/my';
 const cleanupUrl = origin + '/e2e-cleanup';
+const darkUrl = origin + '/user/e2e-dark';
+const liveUrl = 'https://live.nicovideo.jp/watch/e2e-dark';
 const fixtures = new Map([
   [watchUrl, 'watch.html'],
   [repeatUrl, 'watch-repeat.html'],
   [timelineUrl, 'timeline.html'],
   [cleanupUrl, 'watch.html'],
+  [darkUrl, 'darkmode.html'],
+  [liveUrl, 'darkmode-live.html'],
 ]);
 
 const test = base.extend({
@@ -543,4 +547,62 @@ test('リピート操作後も倍速ボタン、ホイール音量とコメン�
   await page.mouse.wheel(0, -100);
   await expect(page.getByRole('slider', { name: 'volume' })).toHaveAttribute('data-last-key', 'ArrowUp');
   await expect(page.locator('#comment-list')).toBeVisible({ timeout: 10000 });
+});
+
+test('ダークモードは更新された範囲だけを書き換え、スタイルシートと幅の変化にも追従する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.setViewportSize({ width: 900, height: 720 });
+  await page.goto(darkUrl);
+  const dynamic = page.locator('#dynamic');
+  const stable = page.locator('#stable');
+  const responsive = page.locator('#responsive');
+  await expect(dynamic).toHaveCSS('background-color', 'rgb(48, 48, 48)');
+  await expect(stable).toHaveAttribute('data-nvm-dark-surface', 'panel');
+  await page.evaluate(() => {
+    window.stableMarkerWrites = 0;
+    const observer = new MutationObserver(records => { window.stableMarkerWrites += records.length; });
+    observer.observe(document.querySelector('#stable'), {
+      subtree: true, attributes: true,
+      attributeFilter: ['data-nvm-dark-surface', 'data-nvm-dark-text', 'data-nvm-dark-border'],
+    });
+    const item = document.createElement('span');
+    item.id = 'added';
+    item.style.backgroundColor = 'white';
+    document.querySelector('#dynamic').append(item);
+    history.pushState({}, '', '/user/e2e-dark-next');
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.locator('#added')).toHaveAttribute('data-nvm-dark-surface', 'panel');
+  await page.evaluate(() => {
+    const sheet = document.querySelector('#site-style').sheet;
+    sheet.insertRule('#dynamic { background: #184099; }', sheet.cssRules.length);
+  });
+  await expect(dynamic).toHaveCSS('background-color', 'rgb(24, 64, 153)');
+  await page.evaluate(() => {
+    const sheet = document.querySelector('#site-style').sheet;
+    sheet.deleteRule(sheet.cssRules.length - 1);
+  });
+  await expect(dynamic).toHaveCSS('background-color', 'rgb(48, 48, 48)');
+  await page.evaluate(() => {
+    const text = document.querySelector('#site-style').firstChild;
+    text.data += '\n#dynamic { background: #184099; }';
+  });
+  await expect(dynamic).toHaveCSS('background-color', 'rgb(24, 64, 153)');
+  await page.setViewportSize({ width: 540, height: 720 });
+  await expect(responsive).toHaveCSS('background-color', 'rgb(24, 64, 153)');
+  await page.setViewportSize({ width: 900, height: 720 });
+  await expect(responsive).toHaveCSS('background-color', 'rgb(48, 48, 48)');
+  expect(await page.evaluate(() => window.stableMarkerWrites)).toBe(0);
+  await expect(page.locator('[data-nvm-dark-reading]')).toHaveCount(0);
+});
+
+test('許可されたライブ iframe にダークモードを適用し、ライブサイト直開きは従来の配色を維持する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(darkUrl);
+  const frame = page.frameLocator('iframe');
+  await expect(frame.locator('html')).toHaveAttribute('data-nvm-dark-status', 'user-css');
+  await expect(frame.locator('#live-color')).toHaveCSS('background-color', 'rgb(48, 48, 48)');
+  await page.goto(liveUrl);
+  await expect(page.locator('html[data-nvm-dark]')).toHaveCount(0);
+  await expect(page.locator('#live-color')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 });

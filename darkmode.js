@@ -5,14 +5,13 @@ function initNicovideoDarkMode() {
     const SURFACE = 'data-nvm-dark-surface';
     const TEXT = 'data-nvm-dark-text';
     const BORDER = 'data-nvm-dark-border';
-    const MARKERS = [SURFACE, TEXT, BORDER];
+    const READING = 'data-nvm-dark-reading';
     const SKIP = 'script, style, link, meta, noscript, template, svg, img, picture, video, audio, canvas, iframe, object, embed, [data-nvm-dark-ignore]';
     const CONTROL = 'button, input:not([type="image"]), select, textarea, [role="button"], [role="combobox"]';
     const SELECTED = '.SubMenuLink-link_active, [aria-selected="true"], [aria-current="page"], [aria-pressed="true"]';
     const context = new WeakMap();
     const pending = new Set();
     let timer = null;
-    let observer;
     const colorCache = new Map();
     let colorCanvas;
 
@@ -70,14 +69,13 @@ function initNicovideoDarkMode() {
         return null;
     }
 
-    function clear(element) {
-        for (const attr of MARKERS) if (element.hasAttribute(attr)) element.removeAttribute(attr);
+    function updateMarker(element, name, value) {
+        if (element.getAttribute(name) === value) return;
+        if (value === null) element.removeAttribute(name);
+        else element.setAttribute(name, value);
     }
-    function scan(start) {
-        if (!start.isConnected || start.closest(SKIP)) return;
-        const parent = context.get(start.parentElement);
-        // 親の計算がまだない場合は既知の祖先から処理する。
-        if (start !== root && !parent) { enqueue(start.parentElement || root); return; }
+
+    function scan(start, changes) {
         const elements = [];
         const stack = [start];
         while (stack.length) {
@@ -86,10 +84,6 @@ function initNicovideoDarkMode() {
             elements.push(element);
             for (let child = element.lastElementChild; child; child = child.previousElementSibling) stack.push(child);
         }
-        // 旧マーカーを先にまとめて解除し、読み取り→書き込みの順で処理する。
-        // 要素ごとに書き込みながら computed style を読むことを避ける。
-        elements.forEach(clear);
-        const changes = [];
         for (const element of elements) {
             const inherited = context.get(element.parentElement);
             const style = getComputedStyle(element);
@@ -127,36 +121,58 @@ function initNicovideoDarkMode() {
             }
             if (background && luminance(background) < 0.12 && !image) {
                 for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+                    if (!(parseFloat(style['border' + side + 'Width']) > 0)) continue;
                     const color = parseColor(style['border' + side + 'Color']);
-                    if (parseFloat(style['border' + side + 'Width']) > 0 && neutral(color) &&
+                    if (neutral(color) &&
                         color[3] >= 0.85 && luminance(color) >= 0.35) borders.push(side);
                 }
             }
             context.set(element, { background, originalText: fg, textColor: predicted });
-            if (surface || text || borders.length) changes.push({ element, surface, text, borders });
-        }
-        for (const { element, surface, text, borders } of changes) {
-            if (surface) element.setAttribute(SURFACE, surface);
-            if (text) element.setAttribute(TEXT, text);
-            if (borders.length) element.setAttribute(BORDER, borders.join(' '));
+            const border = borders.length ? borders.join(' ') : null;
+            if (element.getAttribute(SURFACE) !== surface || element.getAttribute(TEXT) !== text ||
+                element.getAttribute(BORDER) !== border) changes.push({ element, surface, text, border });
         }
     }
+
+    function applyColors(roots) {
+        const changes = [];
+        // 対象範囲で補正 CSS だけを一時停止し、全範囲を読み取ってから差分を書き込む。
+        for (const element of roots) element.setAttribute(READING, '');
+        try {
+            for (const element of roots) scan(element, changes);
+            for (const { element, surface, text, border } of changes) {
+                updateMarker(element, SURFACE, surface);
+                updateMarker(element, TEXT, text);
+                updateMarker(element, BORDER, border);
+            }
+        } finally {
+            for (const element of roots) element.removeAttribute(READING);
+        }
+    }
+
     function flush() {
         timer = null;
-        const batch = Array.from(pending).filter(element => element.isConnected);
-        pending.clear();
-        const set = new Set(batch);
-        // 親子が両方変更されていれば親だけを走査する。
-        for (const element of batch) {
-            let covered = false;
-            for (let p = element.parentElement; p; p = p.parentElement) {
-                if (set.has(p)) { covered = true; break; }
-            }
-            if (!covered) scan(element);
+        const batch = new Set();
+        for (let element of pending) {
+            if (!element.isConnected || element.closest(SKIP)) continue;
+            while (element !== root && !context.has(element.parentElement)) element = element.parentElement || root;
+            batch.add(element);
         }
+        pending.clear();
+        if (batch.has(root)) { applyColors([root]); return; }
+        // 親子が両方変更されていれば親だけを走査する。
+        const roots = [...batch].filter(element => {
+            for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+                if (batch.has(parent)) return false;
+            }
+            return true;
+        });
+        applyColors(roots);
     }
+
     function enqueue(element) {
-        if (!(element instanceof Element) || element.closest(SKIP) || element === document.head) return;
+        if (!(element instanceof Element) || element.closest(SKIP) || element === document.head || pending.has(root)) return;
+        if (element === root) pending.clear();
         pending.add(element);
         // 連続したDOM更新でも一定間隔で実行する（デバウンスによる無限延期を防ぐ）。
         if (timer === null) timer = setTimeout(flush, 180);
@@ -164,29 +180,49 @@ function initNicovideoDarkMode() {
     function isStylesheet(element) {
         return element instanceof Element && element.matches('style, link[rel~="stylesheet"]');
     }
-    observer = new MutationObserver(records => {
+    const styleTextObserver = new MutationObserver(() => enqueue(root));
+    function observeStyleText() {
+        styleTextObserver.disconnect();
+        for (const sheet of document.querySelectorAll('style')) {
+            styleTextObserver.observe(sheet, { characterData: true, subtree: true });
+        }
+    }
+    const observer = new MutationObserver(records => {
+        let styleNodesChanged = false;
         for (const record of records) {
-            if (isStylesheet(record.target)) { enqueue(root); continue; }
+            if (record.type === 'attributes' && record.oldValue === record.target.getAttribute(record.attributeName)) continue;
+            if (isStylesheet(record.target) || record.target.parentElement?.matches('style') ||
+                (record.type === 'attributes' && record.target.matches('link') && record.attributeName === 'rel' &&
+                    record.oldValue?.split(/\s+/).includes('stylesheet'))) { enqueue(root); continue; }
             if (record.type === 'attributes') { enqueue(record.target); continue; }
             // 動画の再生時刻など、テキストだけの更新では全体を走査しない。
             const nodes = [...record.addedNodes, ...record.removedNodes];
             if (nodes.some(node => isStylesheet(node) || (node instanceof Element && node.querySelector('style, link[rel~="stylesheet"]')))) {
+                styleNodesChanged = true;
                 enqueue(root);
             } else if (nodes.some(node => node instanceof Element)) {
                 enqueue(record.target);
             }
         }
+        if (styleNodesChanged) observeStyleText();
     });
     observer.observe(root, {
-        subtree: true, childList: true, attributes: true,
-        attributeFilter: ['class', 'style', 'hidden', 'aria-selected', 'aria-current', 'aria-pressed', 'data-theme', 'data-color-mode', 'media', 'disabled']
+        subtree: true, childList: true, attributes: true, attributeOldValue: true,
+        attributeFilter: ['class', 'style', 'hidden', 'aria-selected', 'aria-current', 'aria-pressed', 'data-theme', 'data-color-mode', 'media', 'disabled', 'href', 'rel']
     });
+    observeStyleText();
     document.addEventListener('load', event => {
         if (isStylesheet(event.target)) enqueue(root);
     }, true);
     // ビューポートによってCSSが変わる場合にも再判定する。
     window.addEventListener('resize', () => enqueue(root), { passive: true });
-    scan(root);
+    document.addEventListener('fullscreenchange', () => enqueue(root));
+    for (const query of ['(prefers-color-scheme: dark)', '(forced-colors: active)', '(prefers-contrast: more)', '(prefers-reduced-motion: reduce)']) {
+        matchMedia(query).addEventListener('change', () => enqueue(root));
+    }
+    document.addEventListener('nvm-dark-stylesheet-change', () => enqueue(root));
+    document.dispatchEvent(new Event('nvm-dark-observe-stylesheets'));
+    applyColors([root]);
     // CSSOM の insertRule 等は MutationObserver で捕捉できない場合がある。
     // 遅延描画の多いプロフィール画面と子フレームに限って追加確認する。
     if (window !== window.top || /^\/(my|user)(?:\/|$)/.test(location.pathname)) {
@@ -206,5 +242,4 @@ function initNicovideoDarkMode() {
         root.setAttribute('data-nvm-dark-status', 'author-css-fallback');
         console.warn('[Nicovideo_mod] USER CSS:', error.message);
     });
-    return { refresh: () => enqueue(root) };
 }

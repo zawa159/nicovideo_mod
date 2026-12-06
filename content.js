@@ -271,7 +271,6 @@
         disposePage = null;
         currentPageKey = pageKey;
         previousDispose?.();
-        darkMode?.refresh();
         const cleanup = [];
         const type = getPageType();
         if (type === 'timeline' && CONFIG.autoLoadTimeline) cleanup.push(initTimeline());
@@ -283,9 +282,8 @@
     }
 
     // 配色は全ページ共通。SPA 遷移でも監視を再登録しない。
-    let darkMode = null;
     try {
-        if (CONFIG.darkMode) darkMode = initNicovideoDarkMode();
+        if (CONFIG.darkMode) initNicovideoDarkMode();
     } catch (error) {
         document.documentElement.setAttribute('data-nvm-dark-status', 'error');
         console.error('[Nicovideo_mod] ダークモード初期化失敗:', error);

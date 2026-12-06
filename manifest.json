@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Nicovideo_mod",
-  "version": "1.5.1",
-  "version_name": "1.5.1",
+  "version": "1.5.1.1",
+  "version_name": "1.5.1.1 (dev)",
   "icons": {
     "16": "assets/icons/icon16.png",
     "32": "assets/icons/icon32.png",
@@ -31,6 +31,19 @@
         "speed-menu-mask.css"
       ],
       "all_frames": true
+    },
+    {
+      "matches": [
+        "https://www.nicovideo.jp/*",
+        "https://*.live.nicovideo.jp/*",
+        "https://*.creator-support.nicovideo.jp/*"
+      ],
+      "js": [
+        "darkmode-styles.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
     }
   ],
   "permissions": [

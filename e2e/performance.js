@@ -84,7 +84,7 @@ function installCounters() {
     });
 }
 
-async function createInstrumentedExtension(source, target) {
+async function createInstrumentedExtension(source, target, darkMode) {
     await fs.mkdir(target);
     const manifest = JSON.parse(await fs.readFile(path.join(source, 'manifest.json'), 'utf8'));
     const files = new Set([
@@ -102,12 +102,16 @@ async function createInstrumentedExtension(source, target) {
         ['content.js', [[/function findPlayer\([^)]*\) \{/, 'playerSearches']]],
     ]) {
         const destination = path.join(target, file);
-        let source = await fs.readFile(destination, 'utf8');
-        for (const [pattern, counter] of points) {
-            assert.match(source, pattern, file);
-            source = source.replace(pattern, '$& nvmCounters.' + counter + '++;');
+        let code = await fs.readFile(destination, 'utf8');
+        if (!darkMode && file === 'content.js') {
+            assert.match(code, /darkMode: true/);
+            code = code.replace('darkMode: true', 'darkMode: false');
         }
-        await fs.writeFile(destination, source);
+        for (const [pattern, counter] of points) {
+            assert.match(code, pattern, file);
+            code = code.replace(pattern, match => match + ' nvmCounters.' + counter + '++;');
+        }
+        await fs.writeFile(destination, code);
     }
     const fixtureScript = '(' + installCounters.toString() + ')();';
     await fs.writeFile(path.join(target, 'measurement.js'), fixtureScript);
@@ -286,12 +290,13 @@ async function runScenario(context, body, darkMode) {
 async function main() {
     const source = path.resolve(process.argv[2] || path.join(__dirname, '..'));
     const runs = Number(process.argv[3] || 3);
+    const darkMode = process.argv[4] !== '--dark-off';
     assert(Number.isInteger(runs) && runs > 0);
     const body = await fs.readFile(path.join(__dirname, 'tests/fixtures/watch-repeat.html'), 'utf8');
     const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'nvm-benchmark-'));
     const extension = path.join(temp, 'extension');
     try {
-        await createInstrumentedExtension(source, extension);
+        await createInstrumentedExtension(source, extension, darkMode);
         const samples = [];
         for (let run = 0; run < runs; run++) {
             const context = await chromium.launchPersistentContext(path.join(temp, 'profile-' + run), {
@@ -299,11 +304,11 @@ async function main() {
                 args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension],
             });
             try {
-                samples.push(await runScenario(context, body, true));
+                samples.push(await runScenario(context, body, darkMode));
                 process.stderr.write('Completed sample ' + (run + 1) + '/' + runs + '\n');
             } finally { await context.close(); }
         }
-        console.log(JSON.stringify({ browser: chromium.name(), tabCount, idleMs: interval, samples }, null, 2));
+        console.log(JSON.stringify({ browser: chromium.name(), darkMode, tabCount, idleMs: interval, samples }, null, 2));
     } finally { await fs.rm(temp, { recursive: true, force: true, maxRetries: 5 }); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

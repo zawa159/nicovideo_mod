@@ -10,6 +10,7 @@ const secondWatchUrl = origin + '/watch/e2e-next';
 const repeatUrl = origin + '/watch/e2e-repeat';
 const timelineUrl = origin + '/my';
 const cleanupUrl = origin + '/e2e-cleanup';
+const cleanupRepeatUrl = origin + '/e2e-cleanup-repeat';
 const darkUrl = origin + '/user/e2e-dark';
 const liveUrl = 'https://live.nicovideo.jp/watch/e2e-dark';
 const fixtures = new Map([
@@ -17,6 +18,7 @@ const fixtures = new Map([
   [repeatUrl, 'watch-repeat.html'],
   [timelineUrl, 'timeline.html'],
   [cleanupUrl, 'watch.html'],
+  [cleanupRepeatUrl, 'watch-repeat.html'],
   [darkUrl, 'darkmode.html'],
   [liveUrl, 'darkmode-live.html'],
 ]);
@@ -229,11 +231,16 @@ test('設定リスナー解除の失敗後も動画のリスナーとタイマ�
     const listeners = new Set();
     const timers = new Map();
     const observers = new Set();
+    const watchObservers = new WeakSet();
     const NativeObserver = MutationObserver;
     globalThis.MutationObserver = class extends NativeObserver {
       constructor(callback) {
         super(callback);
-        if (callback.name === 'scheduleRefresh') observers.add(this);
+        if (['onWatchMutations', 'onControlChanges', 'onMenuMutation'].includes(callback.name)) watchObservers.add(this);
+      }
+      observe(...args) {
+        if (watchObservers.has(this)) observers.add(this);
+        return super.observe(...args);
       }
       disconnect() {
         observers.delete(this);
@@ -261,7 +268,7 @@ test('設定リスナー解除の失敗後も動画のリスナーとタイマ�
         timers.delete(id);
         callback();
       }, speedWait ? 5000 : ms);
-      if (speedWait || ['refresh', 'scheduleRefresh'].includes(callback.name)) timers.set(id, ms);
+      if (speedWait || ['refresh', 'scheduleRefresh', 'retry'].includes(callback.name)) timers.set(id, ms);
       return id;
     };
     globalThis.setInterval = (callback, ms) => {
@@ -289,8 +296,9 @@ test('設定リスナー解除の失敗後も動画のリスナーとタイマ�
   await expect(page.locator('html')).toHaveAttribute('data-nvm-speed-auto-menu', 'settings');
   const before = await resources();
   expect(before.listeners).toEqual(['click:onManualCommentClick', 'loadedmetadata:sync', 'ratechange:sync', 'wheel:onWheel']);
-  expect(before.timers).toEqual(expect.arrayContaining([1000, 5000]));
-  expect(before.observers).toBe(1);
+  expect(before.timers).toEqual(expect.arrayContaining([40, 5000]));
+  expect(before.timers).not.toContain(1000);
+  expect(before.observers).toBe(3);
 
   await spaNavigate(page, cleanupUrl);
   await expect(group).toHaveCount(0);
@@ -605,4 +613,135 @@ test('許可されたライブ iframe にダークモードを適用し、ライ
   await page.goto(liveUrl);
   await expect(page.locator('html[data-nvm-dark]')).toHaveCount(0);
   await expect(page.locator('#live-color')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
+test('遅延生成されたプレイヤーを検出し、静止時は探索せず、再生成と離脱に追従する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  const inWorld = await openContentWorld(page, cleanupRepeatUrl);
+  await inWorld(() => {
+    const query = Document.prototype.querySelectorAll;
+    window.videoLookups = 0;
+    Document.prototype.querySelectorAll = function (selector) {
+      if (selector === 'video') window.videoLookups++;
+      return query.call(this, selector);
+    };
+  });
+  await page.evaluate(() => {
+    window.parkedPlayer = document.querySelector('main');
+    window.parkedPlayer.remove();
+  });
+  await spaNavigate(page, repeatUrl);
+  const lookups = () => inWorld(() => window.videoLookups);
+  await expect.poll(lookups).toBeGreaterThan(0);
+  await expect(page.locator('.nvm-speed-buttons, .nvm-repeat-button')).toHaveCount(0);
+  await page.evaluate(() => document.body.prepend(window.parkedPlayer));
+  const repeat = page.locator('.nvm-repeat-button');
+  await expect(repeat).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#comments')).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
+  const ready = await lookups();
+  await page.evaluate(() => {
+    document.body.append(document.createElement('aside'));
+  });
+  await page.waitForTimeout(2200);
+  expect(await lookups()).toBe(ready);
+
+  await page.evaluate(() => {
+    const slider = document.querySelector('[aria-label="volume"]');
+    const next = slider.cloneNode();
+    next.addEventListener('keydown', event => { next.dataset.lastKey = event.key; });
+    slider.replaceWith(next);
+    const player = document.querySelector('main');
+    const replacement = player.cloneNode(false);
+    replacement.append(...player.childNodes);
+    player.replaceWith(replacement);
+  });
+  await expect.poll(lookups).toBeGreaterThan(ready);
+  await page.locator('video').dispatchEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true });
+  await expect(page.locator('[aria-label="volume"]')).toHaveAttribute('data-last-key', 'ArrowUp');
+  await expect(page.locator('.nvm-repeat-button + #comment-visibility')).toHaveCount(1);
+
+  await spaNavigate(page, cleanupRepeatUrl);
+  await expect(repeat).toHaveCount(0);
+  const after = await lookups();
+  await page.evaluate(() => document.querySelector('video').remove());
+  await page.waitForTimeout(1100);
+  expect(await lookups()).toBe(after);
+});
+
+test('倍速メニューの閉鎖失敗時は監視範囲を絞り、時間切れ後も開いたままのパネルを保護する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  const inWorld = await openContentWorld(page, cleanupRepeatUrl);
+  await inWorld(() => {
+    const NativeObserver = MutationObserver;
+    const states = new Map();
+    const watched = new WeakSet();
+    globalThis.MutationObserver = class extends NativeObserver {
+      constructor(callback) {
+        super(callback);
+        if (callback.name === 'onMenuMutation') watched.add(this);
+      }
+      observe(target, options) {
+        if (watched.has(this)) {
+          const state = states.get(this) || { broad: false, count: 0 };
+          state.broad ||= target === document.documentElement && options.subtree;
+          state.count++;
+          states.set(this, state);
+        }
+        return super.observe(target, options);
+      }
+      disconnect() {
+        states.delete(this);
+        return super.disconnect();
+      }
+    };
+    window.menuObservers = () => [...states.values()];
+  });
+  await spaNavigate(page, repeatUrl);
+  await expect(page.locator('.nvm-repeat-button')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.nvm-repeat-button')).toBeEnabled();
+  await page.evaluate(() => {
+    document.querySelector('#settings').addEventListener('click', event => {
+      if (document.querySelector('#panel').dataset.status === 'open') event.stopImmediatePropagation();
+    }, true);
+  });
+  const resources = () => inWorld(() => window.menuObservers());
+  await page.getByRole('button', { name: '1.25倍速' }).click();
+  const panel = page.locator('#panel');
+  const parked = page.locator('[data-nvm-speed-mask-parked]').first();
+  await expect(parked).toBeAttached();
+  await expect.poll(resources).toEqual([{ broad: false, count: expect.any(Number) }]);
+  await expect(parked).toHaveCSS('opacity', '0');
+  await expect.poll(resources).toEqual([]);
+  await expect(parked).toHaveCSS('opacity', '0');
+
+  await page.locator('#settings').click();
+  await expect(parked).toHaveCount(0);
+  await expect(panel).toHaveCSS('opacity', '1');
+  expect(await resources()).toEqual([]);
+  await spaNavigate(page, cleanupRepeatUrl);
+  await expect(page.locator('.nvm-speed-buttons')).toHaveCount(0);
+});
+
+test('拡張機能の無効化と有効化をページの再読み込みに反映する', async ({ extension }) => {
+  const { context, worker } = extension;
+  const page = await context.newPage();
+  await page.goto(repeatUrl);
+  await expect(page.locator('html')).toHaveAttribute('data-nvm-dark-status', 'user-css');
+  const extensions = await context.newPage();
+  await extensions.goto('chrome://extensions/');
+  await extensions.bringToFront();
+  const id = new URL(worker.url()).host;
+  const toggle = extensions.locator('extensions-item#' + id).locator('#enableToggle');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.press('Space');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await page.reload();
+  await expect(page.locator('html[data-nvm-dark]')).toHaveCount(0);
+  await expect(page.locator('.nvm-speed-buttons, .nvm-repeat-button')).toHaveCount(0);
+  await extensions.bringToFront();
+  await toggle.press('Space');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-nvm-dark-status', 'user-css');
+  await expect(page.locator('.nvm-speed-buttons')).toHaveCount(1);
 });

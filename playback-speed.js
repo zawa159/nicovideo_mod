@@ -154,7 +154,9 @@ function initNicovideoPlaybackSpeed(config, helpers) {
         if (disposed) return;
         if (next?.video !== video || next?.container !== player?.container) {
             generation++;
+            activeMenuMask?.release();
             parkedMenuMask?.release();
+            finishSleep?.();
             video?.removeEventListener('ratechange', sync);
             video?.removeEventListener('loadedmetadata', sync);
             video = next?.video || null;
@@ -258,13 +260,39 @@ function initNicovideoPlaybackSpeed(config, helpers) {
                 if (!livePanels().length && !liveLists().length) mask.release();
             } else refresh();
         }
-        const observer = new MutationObserver(records => {
+        function onMenuMutation(records) {
             // ポータルが後から挿入された場合も最初の描画より前にマークする。
             if (!parked && !released && records.some(record => record.type === 'childList' &&
                 [...record.addedNodes].some(node => node.nodeType === 1 &&
                     (node.matches(PANEL + ', ' + LIST) || node.querySelector(PANEL + ', ' + LIST))))) refresh();
             if (!frame && !released) frame = requestAnimationFrame(tick);
-        });
+        }
+        const observer = new MutationObserver(onMenuMutation);
+        const attributes = ['aria-controls', 'aria-expanded', 'aria-hidden', 'data-state', 'data-status', 'hidden', 'class', 'style'];
+
+        function observeOpening() {
+            observer.observe(html, { childList: true, subtree: true, attributes: true, attributeFilter: attributes });
+        }
+
+        function stopObserving() {
+            observer.disconnect();
+            if (frame) cancelAnimationFrame(frame);
+            frame = 0;
+            if (poll) clearInterval(poll);
+            poll = 0;
+        }
+
+        function observeClosing(elements) {
+            stopObserving();
+            const ancestors = new Set();
+            for (const target of elements) {
+                for (let node = target; node && !ancestors.has(node); node = node.parentElement) ancestors.add(node);
+            }
+            // 各パネルと祖先の表示変更・切断だけを追う。祖先の別枝は監視しない。
+            for (const node of ancestors) {
+                observer.observe(node, { childList: true, attributes: true, attributeFilter: attributes });
+            }
+        }
         function onManualGear(event) {
             if (!parked || !event.isTrusted || !manualGear || !manualGear.contains(event.target)) return;
             // 閉じ損ねたパネルは手動クリック時にそのまま表示する。
@@ -274,8 +302,7 @@ function initNicovideoPlaybackSpeed(config, helpers) {
             if (alreadyOpen) { event.preventDefault(); event.stopImmediatePropagation(); }
         }
         html.setAttribute(MASK, hideSettings ? 'settings' : 'list');
-        observer.observe(html, { childList: true, subtree: true, attributes: true,
-            attributeFilter: ['aria-controls', 'aria-expanded', 'aria-hidden', 'data-state', 'hidden', 'class', 'style'] });
+        observeOpening();
         const mask = {
             track(next) { trigger = next; refresh(); },
             settingsVisible() { refresh(); return livePanels().length > 0; },
@@ -306,18 +333,19 @@ function initNicovideoPlaybackSpeed(config, helpers) {
                 parkedMenuMask = mask;
                 if (activeMenuMask === mask) activeMenuMask = null;
                 document.addEventListener('click', onManualGear, true);
-                // CSS の退場アニメーションだけで消える場合にも対応。短時間で定期確認を停止。
+                observeClosing(pending);
+                // CSSだけで退場する場合にも対応。閉じ損ねたときは保護を維持して監視を終える。
                 const until = performance.now() + 2000;
                 poll = setInterval(() => {
                     if (!livePanels().length && !liveLists().length) mask.release();
-                    else if (performance.now() >= until) { clearInterval(poll); poll = 0; }
+                    else if (performance.now() >= until) stopObserving();
                 }, 100);
             },
             resume() {
                 if (!parked || released) return false;
                 parked = false;
-                if (poll) clearInterval(poll);
-                poll = 0;
+                stopObserving();
+                observeOpening();
                 document.removeEventListener('click', onManualGear, true);
                 for (const el of marked) el.removeAttribute('data-nvm-speed-mask-parked');
                 html.setAttribute(MASK, hideSettings ? 'settings' : 'list');
@@ -328,9 +356,7 @@ function initNicovideoPlaybackSpeed(config, helpers) {
             release() {
                 if (released) return;
                 released = true;
-                observer.disconnect();
-                if (frame) cancelAnimationFrame(frame);
-                if (poll) clearInterval(poll);
+                stopObserving();
                 document.removeEventListener('click', onManualGear, true);
                 html.removeAttribute(MASK);
                 for (const el of marked) {

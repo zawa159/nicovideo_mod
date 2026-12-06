@@ -125,16 +125,16 @@
     }
 
     /** video と音量スライダーの最も近い共通祖先を取得する。 */
-    function findPlayer() {
+    function findPlayer(videos) {
         const sliders = Array.from(document.querySelectorAll(SELECTOR.volumeSlider));
-        const videos = Array.from(document.querySelectorAll('video')).filter(isVisible);
+        const visibleVideos = videos.filter(isVisible);
         // 複数の動画が存在する場合は、表示面積の大きい動画を優先する。
         const area = element => {
             const rect = element.getBoundingClientRect();
             return rect.width * rect.height;
         };
-        videos.sort((a, b) => area(b) - area(a));
-        for (const video of videos) {
+        visibleVideos.sort((a, b) => area(b) - area(a));
+        for (const video of visibleVideos) {
             for (let container = video.parentElement; container &&
                 container !== document.body && container !== document.documentElement;
                 container = container.parentElement) {
@@ -168,6 +168,13 @@
         let lastVolumeChange = -Infinity;
         let commentsHandled = !CONFIG.autoOpenComments;
         let refreshTimer = null;
+        let retryTimer = null;
+        let searchPending = true;
+        const detectPlayer = Boolean(CONFIG.volumeWheel || speedButtons || repeatButton);
+        const videoCandidates = new Set();
+        const ownButtons = '.nvm-speed-buttons, .nvm-repeat-button';
+        const playerSelector = 'video, ' + SELECTOR.volumeSlider;
+        const floatingPanel = '[data-nvpc-scope="watch-floating-panel"][data-nvpc-part="floating"]';
         const readyAt = performance.now() + CONFIG.commentDelayMs;
 
         function onWheel(event) {
@@ -196,17 +203,64 @@
             }));
         }
 
+        const videoSizeObserver = new ResizeObserver(scheduleSearch);
+
+        function onControlChanges(records) {
+            for (const { target } of records) {
+                if (target.closest(ownButtons)) continue;
+                if (videoCandidates.has(target) || target === player?.slider || target.contains(player?.video)) {
+                    scheduleSearch();
+                } else scheduleRefresh();
+            }
+        }
+        const controlObserver = new MutationObserver(onControlChanges);
+
+        function observeControls() {
+            const geometry = ['class', 'style', 'hidden', 'aria-hidden'];
+            controlObserver.disconnect();
+            if (player) {
+                controlObserver.observe(player.container, { subtree: true, attributes: true,
+                    attributeFilter: ['aria-label', 'role', 'hidden', 'aria-hidden', 'aria-disabled', 'aria-busy', 'disabled', 'inert'] });
+                for (let ancestor = player.container.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                    controlObserver.observe(ancestor, { attributes: true, attributeFilter: geometry });
+                }
+            }
+            for (const video of videoCandidates) {
+                controlObserver.observe(video, { attributes: true, attributeFilter: geometry });
+            }
+        }
+
         function updatePlayer() {
-            if (!CONFIG.volumeWheel && !speedButtons && !repeatButton) return;
-            const next = findPlayer();
-            speedButtons?.update(next);
-            repeatButton?.update(next);
-            if (!CONFIG.volumeWheel) return;
-            if (player?.container === next?.container && player?.slider === next?.slider) return;
-            player?.container.removeEventListener('wheel', onWheel);
-            player = next;
-            lastVolumeChange = -Infinity;
-            player?.container.addEventListener('wheel', onWheel, { passive: false });
+            if (!detectPlayer) return;
+            if (searchPending) {
+                searchPending = false;
+                const videos = [...document.querySelectorAll('video')];
+                const next = findPlayer(videos);
+                const containerChanged = player?.container !== next?.container;
+                let changed = containerChanged;
+                for (const video of videoCandidates) {
+                    if (videos.includes(video)) continue;
+                    videoCandidates.delete(video);
+                    videoSizeObserver.unobserve(video);
+                    changed = true;
+                }
+                for (const video of videos) {
+                    if (videoCandidates.has(video)) continue;
+                    videoCandidates.add(video);
+                    videoSizeObserver.observe(video);
+                    changed = true;
+                }
+                if (!videoCandidates.size) videoSizeObserver.disconnect();
+                if (CONFIG.volumeWheel && (containerChanged || player?.slider !== next?.slider)) {
+                    player?.container.removeEventListener('wheel', onWheel);
+                    next?.container.addEventListener('wheel', onWheel, { passive: false });
+                    lastVolumeChange = -Infinity;
+                }
+                player = next;
+                if (changed) observeControls();
+            }
+            speedButtons?.update(player);
+            repeatButton?.update(player);
         }
 
         function openComments() {
@@ -230,34 +284,91 @@
                 event.target.closest(SELECTOR.commentToggle)) commentsHandled = true;
         }
 
+        function needsRetry() {
+            return (detectPlayer && !player) || (!commentsHandled && performance.now() >= readyAt);
+        }
+
+        function retry() {
+            retryTimer = null;
+            if (getPageKey() !== pageKey) return;
+            if (detectPlayer && !player) scheduleSearch();
+            else {
+                openComments();
+                updateRetry();
+            }
+        }
+
+        // CSSだけで表示可能になるケースも、検出を待っている間に限って再試行する。
+        function updateRetry() {
+            if (!needsRetry()) {
+                clearTimeout(retryTimer);
+                retryTimer = null;
+            } else if (retryTimer === null) retryTimer = setTimeout(retry, 1000);
+        }
+
         function refresh() {
             refreshTimer = null;
             if (getPageKey() !== pageKey) return;
             updatePlayer();
             openComments();
+            updateRetry();
         }
 
         function scheduleRefresh() {
             if (refreshTimer === null) refreshTimer = setTimeout(refresh, CONFIG.domCheckMs);
         }
 
-        // DOM再生成や遅延ロードに対応。頻繁な変化をまとめて確認する。
-        const observer = new MutationObserver(scheduleRefresh);
+        function scheduleSearch() {
+            if (!detectPlayer) return;
+            searchPending = true;
+            scheduleRefresh();
+        }
+
+        function onWatchMutations(records) {
+            for (const record of records) {
+                for (const node of record.removedNodes) {
+                    if (node instanceof Element && (node.contains(player?.video) || node.contains(player?.slider) ||
+                        [...videoCandidates].some(video => node.contains(video)))) scheduleSearch();
+                }
+                for (const node of [...record.addedNodes, ...record.removedNodes]) {
+                    if (!(node instanceof Element) || node.matches(ownButtons)) continue;
+                    if (detectPlayer && (node.matches(playerSelector) || (node.firstElementChild && node.querySelector(playerSelector)))) {
+                        scheduleSearch();
+                    } else if (player?.container.contains(record.target) ||
+                        (repeatButton && (node.matches(floatingPanel) || (node.firstElementChild && node.querySelector(floatingPanel)))) ||
+                        (!commentsHandled && performance.now() >= readyAt)) scheduleRefresh();
+                }
+            }
+        }
+
+        const events = new AbortController();
+        const options = { signal: events.signal };
+        const observer = new MutationObserver(onWatchMutations);
         observer.observe(document.documentElement, { childList: true, subtree: true });
         document.addEventListener('click', onManualCommentClick, true);
-        // DOM変化がなくても初期展開を試行する。
-        const commentTimer = setTimeout(scheduleRefresh, CONFIG.commentDelayMs);
-        // CSSだけで表示状態が変わった場合や、遅れて出現するボタンも確認する。
-        const fallbackTimer = setInterval(scheduleRefresh, 1000);
+        window.addEventListener('resize', scheduleSearch, options);
+        document.addEventListener('fullscreenchange', scheduleSearch, options);
+        document.addEventListener('loadedmetadata', event => {
+            if (event.target instanceof HTMLVideoElement) scheduleSearch();
+        }, { ...options, capture: true });
+        document.addEventListener('load', event => {
+            if (event.target instanceof Element && event.target.matches('link[rel~="stylesheet"]')) scheduleSearch();
+        }, { ...options, capture: true });
+        document.addEventListener('nvm-dark-stylesheet-change', scheduleSearch, options);
+        const commentTimer = commentsHandled ? null : setTimeout(scheduleRefresh, CONFIG.commentDelayMs);
         refresh();
 
         return () => runCleanup(
             () => observer.disconnect(),
+            () => controlObserver.disconnect(),
+            () => videoSizeObserver.disconnect(),
+            () => videoCandidates.clear(),
+            () => events.abort(),
             () => speedButtons?.dispose(),
             () => repeatButton?.dispose(),
             () => clearTimeout(refreshTimer),
             () => clearTimeout(commentTimer),
-            () => clearInterval(fallbackTimer),
+            () => clearTimeout(retryTimer),
             () => player?.container.removeEventListener('wheel', onWheel),
             () => document.removeEventListener('click', onManualCommentClick, true)
         );

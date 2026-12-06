@@ -8,7 +8,8 @@
   video { display: block; width: 100%; height: min(42vw, 320px); background: #101010; }
   #seekbar { height: 6px; background: #999; }
   #controls { position: relative; display: flex; align-items: center; gap: 8px; height: 40px; }
-  #center-controls { position: absolute; left: 50%; transform: translateX(-50%); width: 176px; text-align: center; }
+  :where(#center-controls) { position: absolute; left: 50%; transform: translateX(-50%); width: 176px; text-align: center; }
+  #controls > button:not(.nvm-repeat-button) { min-width: 40px; height: 40px; }
   #controls input { width: 70px; }
   #panel { position: fixed; right: 8px; top: 8px; z-index: 5; padding: 12px; background: #fff; }
   #panel[data-status="close"] { animation: close 120ms both; }
@@ -22,6 +23,7 @@
     <input type="range" role="slider" aria-label="volume" value="50">
     <div id="center-controls"><button type="button">10 秒スキップ</button></div>
     <span style="flex-grow: 1"></span>
+    <button type="button" id="comment-visibility" aria-label="コメントを非表示にする">💬</button>
     <button type="button" id="fullscreen">全画面</button>
     <button type="button" aria-expanded="false" id="settings" aria-label="設定" data-watch-floating-panel="trigger"></button>
   </div>
@@ -125,6 +127,11 @@
   });
   document.querySelector('#fullscreen').addEventListener('click', () => {
     document.querySelector('main').requestFullscreen();
+  });
+  document.querySelector('main').addEventListener('click', event => {
+    if (!event.target.matches('#comment-visibility')) return;
+    const hidden = event.target.getAttribute('aria-label') === 'コメントを非表示にする';
+    event.target.setAttribute('aria-label', hidden ? 'コメントを表示する' : 'コメントを非表示にする');
   });
   const comments = document.querySelector('#comments');
   const list = document.querySelector('#comment-list');

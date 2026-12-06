@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Nicovideo_mod",
-  "version": "1.4.6.2",
-  "version_name": "1.4.6.2 (dev)",
+  "version": "1.4.6.3",
+  "version_name": "1.4.6.3 (dev)",
   "icons": {
     "16": "assets/icons/icon16.png",
     "32": "assets/icons/icon32.png",

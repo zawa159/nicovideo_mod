@@ -7,7 +7,9 @@ function initNicovideoPlaybackRepeat(helpers) {
     const gearSelector = 'button[data-watch-floating-panel="trigger"][aria-label="設定"]';
     const closeSelector = 'button[data-nvpc-scope="watch-floating-panel"][data-nvpc-part="close"]';
     const menuMask = 'data-nvm-repeat-menu';
-    const rowMarker = 'data-nvm-repeat-row';
+    const commentSelector = 'button[aria-label="コメントを表示する"], button[aria-label="コメントを非表示にする"]';
+    const compactRow = 'data-nvm-repeat-compact';
+    const overlayMarker = 'data-nvm-repeat-overlay';
     const html = document.documentElement;
     const button = document.createElement('button');
     button.type = 'button';
@@ -26,7 +28,7 @@ function initNicovideoPlaybackRepeat(helpers) {
 
     let player = null;
     let row = null;
-    let speedGroup = null;
+    let observedChildren = [];
     let panel = null;
     let state = null;
     let initialized = false;
@@ -191,41 +193,62 @@ function initNicovideoPlaybackRepeat(helpers) {
         layoutFrame = requestAnimationFrame(() => {
             layoutFrame = null;
             if (!row || !button.isConnected) return;
-            button.removeAttribute('data-compact');
-            const edge = row.getBoundingClientRect().right;
-            const obstacles = [];
+            const scrollLeft = row.scrollLeft;
+            row.removeAttribute(compactRow);
+
+            const bounds = row.getBoundingClientRect();
+            const overlays = [];
             const flow = [];
-            for (const child of row.children) {
+            for (const child of observedChildren) {
                 const style = getComputedStyle(child);
                 const rect = child.getBoundingClientRect();
+                const overlay = style.position === 'absolute' && child.querySelector('button') !== null;
+                child.toggleAttribute(overlayMarker, overlay);
                 if (!rect.width || !rect.height || style.visibility === 'hidden') continue;
-                if (style.position === 'absolute') obstacles.push(rect);
-                else if (Number(style.flexGrow) === 0) flow.push(rect);
+                if (overlay) overlays.push(rect);
+                else if (style.position !== 'absolute' && Number(style.flexGrow) === 0) flow.push(rect);
             }
-            // サイト標準の中央に固定された操作群や右端と干渉する場合は、シークバーの上に退避する。
-            const compact = flow.some(rect => rect.right > edge + 1 || obstacles.some(obstacle =>
-                rect.left < obstacle.right && obstacle.left < rect.right &&
-                rect.top < obstacle.bottom && obstacle.top < rect.bottom));
-            button.toggleAttribute('data-compact', compact);
+            // 狭い列では中央の操作群も横並びに加え、収まらない分を横にスクロールできるようにする。
+            const compact = flow.some(rect => rect.right > bounds.right + 1 || overlays.some(overlay =>
+                rect.left < overlay.right && overlay.left < rect.right &&
+                rect.top < overlay.bottom && overlay.top < rect.bottom));
+            if (compact) {
+                row.setAttribute(compactRow, '');
+                row.scrollLeft = scrollLeft;
+            }
         });
     }
 
-    function place() {
-        const group = player.container.querySelector('.nvm-speed-buttons');
-        if (row && button.parentElement === row && player.container.contains(row) && group === speedGroup &&
-            (!group || button.previousElementSibling === group)) return;
-        const placement = group ? { row: group.parentElement, anchor: group }
-            : findNicovideoPlayerControlPlacement(player, helpers);
-        if (!placement) return;
+    function clearPlacement() {
         resizeObserver.disconnect();
-        row?.removeAttribute(rowMarker);
-        row = placement.row;
-        speedGroup = group;
-        if (placement.anchor) placement.anchor.after(button);
-        else row.prepend(button);
-        row.setAttribute(rowMarker, '');
+        row?.removeAttribute(compactRow);
+        for (const child of observedChildren) child.removeAttribute(overlayMarker);
+        observedChildren = [];
+        row = null;
+        button.remove();
+    }
+
+    function place() {
+        const comment = [...player.container.querySelectorAll(commentSelector)].find(isVisible);
+        if (!comment) {
+            if (row) clearPlacement();
+            return;
+        }
+
+        if (row !== comment.parentElement) {
+            clearPlacement();
+            row = comment.parentElement;
+        }
+        if (comment.previousElementSibling !== button) comment.before(button);
+
+        const children = [...row.children];
+        if (children.length === observedChildren.length &&
+            children.every((child, index) => child === observedChildren[index])) return;
+        resizeObserver.disconnect();
+        for (const child of observedChildren) child.removeAttribute(overlayMarker);
+        observedChildren = children;
         resizeObserver.observe(row);
-        if (group) resizeObserver.observe(group);
+        for (const child of children) resizeObserver.observe(child);
         scheduleLayout();
     }
 
@@ -233,13 +256,9 @@ function initNicovideoPlaybackRepeat(helpers) {
         finishOperation();
         panelObserver.disconnect();
         panel = null;
-        resizeObserver.disconnect();
         if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
         layoutFrame = null;
-        row?.removeAttribute(rowMarker);
-        row = null;
-        speedGroup = null;
-        button.remove();
+        clearPlacement();
         initialized = false;
         syncButton(null);
     }

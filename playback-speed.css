@@ -35,7 +35,7 @@
 .nvm-speed-buttons > button[hidden] { display: none !important; }
 
 
-/* 倍速ボタンと並ぶ標準リピートのショートカット。 */
+/* コメント表示切替の左隣に置く標準リピートのショートカット。 */
 .nvm-repeat-button {
     appearance: none;
     box-sizing: border-box;
@@ -67,12 +67,14 @@
 .nvm-repeat-button:focus-visible { outline: 2px solid #8ecaff; outline-offset: 2px; }
 .nvm-repeat-button:disabled { cursor: wait; }
 
-[data-nvm-repeat-row] { position: relative; }
-.nvm-repeat-button[data-compact] {
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block-end: calc(100% + 12px);
-    z-index: 1;
+[data-nvm-repeat-compact] {
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+[data-nvm-repeat-compact] > * { flex-shrink: 0; }
+[data-nvm-repeat-compact] > [data-nvm-repeat-overlay] {
+    position: static;
+    transform: none;
 }
 
 /* 標準設定を読み取る／変更する間だけ、設定パネルと退場アニメーションを隠す。 */

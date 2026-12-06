@@ -345,7 +345,7 @@ test('リピートの初期ONとワンクリックによるON/OFFを反映し、
   await expect(button).toBeEnabled();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
   await expect(button).toHaveAttribute('title', 'リピート再生: ON');
-  await expect(page.locator('.nvm-speed-buttons + .nvm-repeat-button')).toHaveCount(1);
+  await expect(page.locator('.nvm-repeat-button + #comment-visibility')).toHaveCount(1);
   const on = page.locator('input[name="repeat"][value="ON"]');
   const other = page.locator('input[name="next"][value="OFF"]');
   for (const value of [false, true]) {
@@ -425,35 +425,80 @@ test('動画間遷移で旧リピートの操作を破棄し、新しいペー�
   await expect(button).toBeEnabled();
   await spaNavigate(page, cleanupUrl);
   await expect(button).toHaveCount(0);
-  await expect(page.locator('html[data-nvm-repeat-menu], [data-nvm-repeat-row]')).toHaveCount(0);
+  await expect(page.locator('html[data-nvm-repeat-menu], [data-nvm-repeat-compact], [data-nvm-repeat-overlay]')).toHaveCount(0);
 });
 
-test('リピートボタンは狭い操作バーで退避し、全画面と通常表示で操作できる', async ({ extension }) => {
+test('通常・狭幅・全画面でリピートはコメント表示切替の左隣に並ぶ', async ({ extension }) => {
   const page = await extension.context.newPage();
   await page.setViewportSize({ width: 1200, height: 840 });
   await page.goto(repeatUrl);
   const button = page.locator('.nvm-repeat-button');
+  const comment = page.locator('#comment-visibility');
+  const row = page.locator('#controls');
+
+  async function expectPlacement() {
+    await expect(page.locator('.nvm-repeat-button + #comment-visibility')).toHaveCount(1);
+    await comment.scrollIntoViewIfNeeded();
+    const [repeatBox, commentBox] = await Promise.all([button.boundingBox(), comment.boundingBox()]);
+    expect(commentBox.x - (repeatBox.x + repeatBox.width)).toBe(8);
+    expect(repeatBox.y + repeatBox.height / 2).toBeCloseTo(commentBox.y + commentBox.height / 2);
+    const overlaps = await button.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return [...element.parentElement.querySelectorAll('button, input')].some(control => {
+        if (control === element || !control.getClientRects().length) return false;
+        const other = control.getBoundingClientRect();
+        return other.left < rect.right && rect.left < other.right &&
+          other.top < rect.bottom && rect.top < other.bottom;
+      });
+    });
+    expect(overlaps).toBe(false);
+  }
+
   await expect(button).toBeEnabled();
   await expect(button).toHaveCSS('height', '24px');
-  expect(await button.getAttribute('data-compact')).toBeNull();
+  await expectPlacement();
+  await comment.click();
+  await expect(comment).toHaveAttribute('aria-label', 'コメントを表示する');
+  await expectPlacement();
+
   await page.setViewportSize({ width: 480, height: 760 });
-  await expect(button).toHaveAttribute('data-compact', '');
-  const boxes = await Promise.all([button.boundingBox(), page.locator('#seekbar').boundingBox(), page.locator('#controls').boundingBox()]);
-  const [repeat, seek, controls] = boxes;
-  expect(repeat.y + repeat.height).toBeLessThanOrEqual(seek.y);
-  expect(repeat.x).toBeGreaterThanOrEqual(controls.x);
+  await expect(row).toHaveAttribute('data-nvm-repeat-compact', '');
+  await expectPlacement();
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'false');
 
   await page.setViewportSize({ width: 1200, height: 840 });
+  await expect(row).not.toHaveAttribute('data-nvm-repeat-compact', '');
   await page.getByRole('button', { name: '全画面' }).click();
   await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
-  await expect(button).toBeVisible();
+  await expectPlacement();
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(() => document.exitFullscreen());
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await expectPlacement();
+});
+
+test('コメント表示切替のある操作バーが再生成されてもリピートを一つだけ挿入する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(repeatUrl);
+  const button = page.locator('.nvm-repeat-button');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toBeEnabled();
+
+  await page.locator('#controls').evaluate(row => {
+    const replacement = row.cloneNode(false);
+    for (const child of [...row.children]) {
+      if (child.matches('.nvm-speed-buttons, .nvm-repeat-button')) continue;
+      replacement.append(child.id === 'comment-visibility' ? child.cloneNode(true) : child);
+    }
+    row.replaceWith(replacement);
+  });
+  await expect(page.locator('.nvm-repeat-button + #comment-visibility')).toHaveCount(1);
   await expect(button).toHaveCount(1);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('倍速とリピートを続けて押しても、どちらの標準設定操作も完了する', async ({ extension }) => {

@@ -17,17 +17,17 @@ html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) 
     background-color: var(--nvm-bg) !important;
     color: var(--nvm-text) !important;
 }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="base"] { background-color: var(--nvm-bg) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="panel"] { background-color: var(--nvm-panel) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="control"] { background-color: var(--nvm-control) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="selected"] { background-color: var(--nvm-selected) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="normal"], html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2)[data-nvm-dark-text="normal"] { color: var(--nvm-text) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="muted"] { color: var(--nvm-muted) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="link"] { color: var(--nvm-link) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="dark"] { color: var(--nvm-dark-text) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="base"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { background-color: var(--nvm-bg) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="panel"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { background-color: var(--nvm-panel) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="control"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { background-color: var(--nvm-control) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="selected"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { background-color: var(--nvm-selected) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="normal"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)), html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2)[data-nvm-dark-text="normal"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { color: var(--nvm-text) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="muted"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { color: var(--nvm-muted) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="link"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { color: var(--nvm-link) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-text="dark"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { color: var(--nvm-dark-text) !important; }
 /* 個別の境界線だけ変更し、選択状態を示す色付きの線は残す。 */
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Top"] { border-top-color: var(--nvm-border) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Right"] { border-right-color: var(--nvm-border) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Bottom"] { border-bottom-color: var(--nvm-border) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Left"] { border-left-color: var(--nvm-border) !important; }
-html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="control"]::placeholder { color: var(--nvm-muted); }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Top"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { border-top-color: var(--nvm-border) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Right"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { border-right-color: var(--nvm-border) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Bottom"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { border-bottom-color: var(--nvm-border) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-border~="Left"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *)) { border-left-color: var(--nvm-border) !important; }
+html[data-nvm-dark]:not(#nvm-unused-specificity):not(#nvm-unused-specificity-2) [data-nvm-dark-surface="control"]:not(:where([data-nvm-dark-reading], [data-nvm-dark-reading] *))::placeholder { color: var(--nvm-muted); }
